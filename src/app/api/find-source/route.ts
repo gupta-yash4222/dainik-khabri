@@ -23,7 +23,7 @@ const assessSchema = z.object({
   ),
 });
 
-const USER_AGENT = "MummyNewsletter/0.1 (source check for a personal news digest)";
+const USER_AGENT = "DainikKhabari/0.1 (source check for a personal news digest)";
 
 async function fetchHtml(url: string) {
   const response = await fetch(url, {

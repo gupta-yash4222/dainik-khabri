@@ -1,4 +1,4 @@
-# Mummy Newsletter
+# Dainik Khabari
 
 A small, mobile-first web app that helps a Dainik Jagran reader turn an interesting story into a ready-to-post message for X, with its source attached.
 
