@@ -43,7 +43,26 @@ cp .env.example .env.local   # then fill in AI_API_KEY and TAVILY_API_KEY
 npm run dev                  # http://localhost:3000
 ```
 
-To try it on the phone over the same Wi-Fi, open `http://<your-mac-ip>:3000`. Camera capture works best over HTTPS, so use a deployment for real use.
+To try it on a phone over the same Wi-Fi, use HTTPS as described below.
+
+### Local HTTPS (for testing on a phone)
+
+```bash
+npm run dev:https
+```
+
+This runs `scripts/dev-cert.sh`, which uses `openssl` to create a private local CA (once) and a certificate for `localhost`, the Mac's `<name>.local` hostname and its current Wi-Fi IP. It then starts the dev server on all interfaces at `https://<host>:3000`. The files go in `certificates/`, which git ignores. If the Wi-Fi IP changes, just run the command again.
+
+Nothing is added to any trust store, so browsers warn until you trust `certificates/dev-ca.pem`. Choose one:
+
+- **Accept the warning**: tap "Advanced → Proceed" on Android Chrome or "Show Details → visit this website" on iPhone Safari.
+- **Trust it on the Mac**: `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain certificates/dev-ca.pem`
+- **Trust it on a phone**:
+  - Transfer `dev-ca.pem` to the phone.
+  - **iPhone**: install it as a profile, then enable it under Settings → General → About → Certificate Trust Settings.
+  - **Android**: Settings → Security → Encryption & credentials → Install a certificate → CA certificate.
+
+Keep `certificates/dev-ca-key.pem` private: anyone who has it and whose device trusts the CA could impersonate HTTPS sites to that device. To undo everything, delete `certificates/` and remove the trusted CA.
 
 Checks:
 
