@@ -40,7 +40,9 @@ export const QUERY_SYSTEM = `You prepare web search queries to find the Dainik J
 
 Use only distinctive details that appear in the note: names, places, organisations, numbers and the event. Do not add facts. Prefer Hindi (Devanagari) keywords, the way a Hindi newspaper headline would phrase them; keep English names as written if unsure.
 
-Reply with only a JSON object: {"query": string} with 4 to 10 keywords and no site: operator.`;
+Also give the most distinctive names, places, organisations and events from the note spelled in English (for example "Kurukshetra Geeta Mahotsav school holiday"), because Jagran tags its articles with English keywords.
+
+Reply with only a JSON object: {"query": string, "english": string}. "query" has 4 to 10 keywords and no site: operator; "english" has 2 to 8 English keywords.`;
 
 export const ASSESS_SYSTEM = `You check whether newspaper articles report the same event as a reader's note.
 

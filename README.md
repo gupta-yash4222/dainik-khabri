@@ -18,7 +18,10 @@ Work in progress is saved in the browser (localStorage), so a refresh does not l
 
 - **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind 4**: one project for the UI and the server API, which keeps API keys off the phone.
 - **Any OpenAI-compatible AI provider** via the `openai` SDK (`chat.completions`): Gemini, GitHub Models, Groq, OpenRouter, OpenAI, etc. Switch providers with env vars only.
-- **Tavily or Brave Search API** restricted to `jagran.com`. Jagran's `robots.txt` disallows its own `/search/` pages, so the app does not scrape them. It fetches only the candidate article pages and reads their `NewsArticle` metadata.
+- **Two article sources, searched in parallel.** Jagran's `robots.txt` disallows its own `/search/` pages, so the app does not use them.
+  - **Jagran's news sitemap** (`all-news-sitemap.xml`, advertised in `robots.txt`): a free list of the latest ~2,500 articles (about two days) with Hindi headlines and English keywords. The server matches the note against it locally, so this catches stories from today's paper that web search hasn't indexed yet. It is cached for 10 minutes.
+  - **Tavily or Brave Search API**, restricted to `jagran.com`, for older stories.
+  - The app opens each candidate article page to confirm it is a real article, reads its `NewsArticle` metadata, and the AI then judges whether it is the same story.
 - `react-easy-crop` for the clipping editor, `twitter-text` for X-accurate character counting, and `zod` for validating requests and AI replies.
 
 ```
@@ -60,7 +63,7 @@ See [`.env.example`](.env.example). Summary:
 | `SEARCH_PROVIDER`, `TAVILY_API_KEY` / `BRAVE_API_KEY` | Jagran source search |
 | `APP_PASSCODE` | Optional shared passcode. Set it on any public deployment |
 
-Missing keys show a setup message. Without a search key, the source step reports "search unavailable" and offers the newspaper-photo fallback.
+Missing keys show a setup message. Without a search key, the source step can still find stories from the last ~2 days via the sitemap. "No matching article" is shown only when both the sitemap and web search worked; otherwise the app reports "search unavailable" and offers the newspaper-photo fallback.
 
 ## Hosting
 

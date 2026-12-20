@@ -5,12 +5,16 @@ import { findSource, type Assessment } from "@/lib/server/find-source";
 import { apiError, checkPasscode, readBody } from "@/lib/server/http";
 import { ASSESS_SYSTEM, QUERY_SYSTEM } from "@/lib/server/prompts";
 import { searchJagran, SearchUnavailableError } from "@/lib/server/search";
+import { fetchRecentJagranArticles } from "@/lib/server/sitemap";
 
 export const maxDuration = 60;
 
 const bodySchema = z.object({ note: z.string().trim().min(1).max(5000) });
 
-const querySchema = z.object({ query: z.string().trim().min(2).max(300) });
+const querySchema = z.object({
+  query: z.string().trim().min(2).max(300),
+  english: z.string().trim().max(300).catch(""),
+});
 
 const assessSchema = z.object({
   assessments: z.array(
@@ -41,20 +45,16 @@ export async function POST(request: Request) {
   const body = await readBody(request, bodySchema);
   if (body instanceof Response) return body;
   const searchConfig = getSearchConfig();
-  if (!searchConfig) {
-    return apiError("search_unavailable", "Source search is not configured on the server.", 503);
-  }
 
   try {
     const result = await findSource(body.note, {
-      makeQuery: async (note) =>
-        (
-          await chatJson(querySchema, [
-            { role: "system", content: QUERY_SYSTEM },
-            { role: "user", content: `<note>\n${note}\n</note>` },
-          ])
-        ).query,
+      makeQuery: (note) =>
+        chatJson(querySchema, [
+          { role: "system", content: QUERY_SYSTEM },
+          { role: "user", content: `<note>\n${note}\n</note>` },
+        ]),
       search: (query) => searchJagran(searchConfig, query),
+      recent: () => fetchRecentJagranArticles(USER_AGENT),
       fetchHtml,
       assess: async (note, articles): Promise<Assessment[]> => {
         const list = articles

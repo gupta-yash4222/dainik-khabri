@@ -1,6 +1,7 @@
 import type { FindSourceResult, MatchLevel, SourceCandidate } from "../types";
 import { parseArticleMetadata, toJagranArticleUrl } from "./jagran";
 import type { SearchHit } from "./search";
+import { rankSitemapEntries, type SitemapEntry } from "./sitemap";
 
 export interface CandidateArticle {
   url: string;
@@ -17,13 +18,17 @@ export interface Assessment {
 }
 
 export interface FindSourceDeps {
-  makeQuery(note: string): Promise<string>;
+  /** Search keywords (mostly Hindi) plus English spellings of key names for matching Jagran's English tags. */
+  makeQuery(note: string): Promise<{ query: string; english: string }>;
   search(query: string): Promise<SearchHit[]>;
+  /** Jagran's latest-articles list (about the last two days). */
+  recent(): Promise<SitemapEntry[]>;
   fetchHtml(url: string): Promise<{ finalUrl: string; html: string } | null>;
   assess(note: string, articles: CandidateArticle[]): Promise<Assessment[]>;
 }
 
-const MAX_CANDIDATES = 5;
+const MAX_RECENT_CANDIDATES = 4;
+const MAX_CANDIDATES = 8;
 const UNCHECKED_REASON = "मिलान की अपने-आप जांच नहीं हो सकी। लेख खोलकर खुद देखें।";
 
 /** Builds a fallback search query from the note itself when the AI query step fails. */
@@ -51,17 +56,33 @@ async function verifyArticle(
 }
 
 /**
- * Finds Dainik Jagran articles matching the note. Every returned URL comes from a search result
- * that was opened and confirmed to be an individual jagran.com article; nothing is guessed.
- * Search failures propagate so callers can tell "search unavailable" apart from "no match".
+ * Finds Dainik Jagran articles matching the note, from Jagran's latest-articles sitemap (fresh
+ * stories) and web search (older stories). Every returned URL was opened and confirmed to be an
+ * individual jagran.com article; nothing is guessed. "none" is returned only when both sources
+ * worked; if either failed and nothing matched, the error is thrown so callers can report
+ * "search unavailable" instead of a misleading "no match".
  */
 export async function findSource(note: string, deps: FindSourceDeps): Promise<FindSourceResult> {
-  const query = await deps.makeQuery(note).catch(() => fallbackQuery(note));
-  const hits = await deps.search(query);
+  const { query, english } = await deps
+    .makeQuery(note)
+    .catch(() => ({ query: fallbackQuery(note), english: "" }));
+  const [searchResult, recentResult] = await Promise.allSettled([deps.search(query), deps.recent()]);
+  const failure =
+    searchResult.status === "rejected"
+      ? searchResult.reason
+      : recentResult.status === "rejected"
+        ? recentResult.reason
+        : null;
+
+  const recentUrls =
+    recentResult.status === "fulfilled"
+      ? rankSitemapEntries(recentResult.value, [note, query, english], MAX_RECENT_CANDIDATES).map((entry) => entry.url)
+      : [];
+  const searchUrls = searchResult.status === "fulfilled" ? searchResult.value.map((hit) => hit.url) : [];
 
   const urls: string[] = [];
-  for (const hit of hits) {
-    const url = toJagranArticleUrl(hit.url);
+  for (const raw of [...recentUrls, ...searchUrls]) {
+    const url = toJagranArticleUrl(raw);
     if (url && !urls.includes(url)) urls.push(url);
     if (urls.length === MAX_CANDIDATES) break;
   }
@@ -72,7 +93,10 @@ export async function findSource(note: string, deps: FindSourceDeps): Promise<Fi
   const articles = verified.filter(
     (article, index) => verified.findIndex((other) => other.url === article.url) === index,
   );
-  if (articles.length === 0) return { status: "none", query, checked: urls.length };
+  if (articles.length === 0) {
+    if (failure) throw failure;
+    return { status: "none", query, checked: urls.length };
+  }
 
   let assessments: Assessment[] | null = null;
   try {
@@ -97,6 +121,9 @@ export async function findSource(note: string, deps: FindSourceDeps): Promise<Fi
   const order: Record<MatchLevel, number> = { same: 0, related: 1, unchecked: 2 };
   candidates.sort((a, b) => order[a.match] - order[b.match]);
 
-  if (candidates.length === 0) return { status: "none", query, checked: articles.length };
+  if (candidates.length === 0) {
+    if (failure) throw failure;
+    return { status: "none", query, checked: articles.length };
+  }
   return { status: "found", query, candidates };
 }

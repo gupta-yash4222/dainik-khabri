@@ -12,8 +12,9 @@ function articleHtml(title: string, canonical?: string) {
 
 function deps(overrides: Partial<FindSourceDeps> = {}): FindSourceDeps {
   return {
-    makeQuery: async () => "चित्रकूट कैबिनेट बैठक",
+    makeQuery: async () => ({ query: "चित्रकूट कैबिनेट बैठक", english: "Chitrakoot cabinet meeting" }),
     search: async () => [],
+    recent: async () => [],
     fetchHtml: async () => null,
     assess: async (_, articles) => articles.map((_, index) => ({ index, match: "same", reason: "", discrepancies: [] })),
     ...overrides,
@@ -73,7 +74,7 @@ describe("findSource", () => {
     });
   });
 
-  it("reports no match when nothing verifies, but lets search failures propagate", async () => {
+  it("reports no match only when both sources worked", async () => {
     await expect(
       findSource(NOTE, deps({ search: async () => [{ url: "https://www.jagran.com/", title: "", snippet: "" }] })),
     ).resolves.toEqual({ status: "none", query: "चित्रकूट कैबिनेट बैठक", checked: 0 });
@@ -92,6 +93,31 @@ describe("findSource", () => {
     await expect(
       findSource(NOTE, deps({ search: async () => Promise.reject(new Error("HTTP 500")) })),
     ).rejects.toThrow("HTTP 500");
+    await expect(
+      findSource(NOTE, deps({ recent: async () => Promise.reject(new Error("sitemap down")) })),
+    ).rejects.toThrow("sitemap down");
+  });
+
+  it("finds today's article from Jagran's latest-articles list even when web search fails", async () => {
+    const fresh = "https://www.jagran.com/madhya-pradesh/chitrakoot-cabinet-meeting-40475452.html";
+    const result = await findSource(
+      NOTE,
+      deps({
+        search: async () => Promise.reject(new Error("quota exhausted")),
+        recent: async () => [
+          { url: "https://www.jagran.com/bihar/patna-flood-40475001.html", title: "पटना में बाढ़", keywords: "Patna flood", publishedAt: null },
+          {
+            url: fresh,
+            title: "मोहन सरकार की कैबिनेट बैठक आज",
+            keywords: "Chitrakoot, cabinet meeting, Mohan Yadav",
+            publishedAt: "2026-12-20T09:00:00+05:30",
+          },
+        ],
+        fetchHtml: async (url) => ({ finalUrl: url, html: articleHtml("चित्रकूट में कैबिनेट बैठक") }),
+      }),
+    );
+    expect(result).toMatchObject({ status: "found", candidates: [{ url: fresh, match: "same" }] });
+    if (result.status === "found") expect(result.candidates).toHaveLength(1);
   });
 
   it("drops pages that redirect away from an article", async () => {
