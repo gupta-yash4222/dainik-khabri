@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Alert, Button, Card, Spinner, StepTitle } from "./ui";
 
 export type DraftStatus = { state: "idle" | "loading" | "ready" } | { state: "error"; message: string };
@@ -16,6 +16,7 @@ export function StepPrepare({
   onRegenerate,
   onUseNoteAsDraft,
   onOpenTone,
+  factCheck,
   searchLabel,
   onBack,
   onNext,
@@ -30,6 +31,8 @@ export function StepPrepare({
   onRegenerate: () => void;
   onUseNoteAsDraft: () => void;
   onOpenTone: () => void;
+  /** Result of checking the draft against her note. */
+  factCheck: ReactNode;
   searchLabel: string;
   onBack: () => void;
   onNext: () => void;
@@ -87,6 +90,8 @@ export function StepPrepare({
           </Alert>
         </div>
       )}
+
+      {factCheck && <div className="mt-4">{factCheck}</div>}
 
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
         <Button variant="link" disabled={loading} onClick={onRegenerate}>

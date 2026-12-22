@@ -8,9 +8,9 @@ Requirements are in [`web-app-requirements.md`](web-app-requirements.md).
 
 1. **Enter**: type a note in Hindi or take a photo of a handwritten note.
 2. **Check**: AI reads the handwriting. She corrects it side-by-side with the photo, and unclear words are marked `[अस्पष्ट]`.
-3. **Prepare**: AI proofreads and rewrites the note in the saved tone without adding facts. Anything worth double-checking is listed.
-4. **Source**: the app searches jagran.com, opens each result to verify it is a real article, and asks the AI whether it is the same story. She picks one or chooses "None of these". If no article is found, she photographs the newspaper, then crops, straightens and brightens the clipping and adds edition/date/page.
-5. **Review**: the app shows the final post with a `Source: Dainik Jagran — <link>` line and a live X character count. She copies it and downloads the clipping, then posts manually on X. The app never logs in to or posts on X.
+3. **Prepare**: AI proofreads and rewrites the note in the saved tone without adding facts. A separate fact-check then compares the draft with her note claim by claim, flags anything added or changed, and offers a corrected version.
+4. **Source**: the app searches jagran.com, opens each result to verify it is a real article, and asks the AI whether it is the same story. The comparison uses the start of each article's text, not just the headline. She picks one or chooses "None of these". If no article is found, she photographs the newspaper, then crops, straightens and brightens the clipping and adds edition/date/page.
+5. **Review**: the final post is fact-checked again against the full text of the chosen article (or the clipping photo). Copying is blocked until every fact is confirmed, or until she ticks that she has read the source herself. Any edit to the post or source requires a new check. The app shows the final post with a `Source: Dainik Jagran — <link>` line and a live X character count. She copies it and downloads the clipping, then posts manually on X. The app never logs in to or posts on X.
 
 Work in progress is saved in the browser (localStorage), so a refresh does not lose it.
 
@@ -28,10 +28,19 @@ Work in progress is saved in the browser (localStorage), so a refresh does not l
 src/app/api/transcribe     photo → text (vision model)
 src/app/api/rewrite        note + tone → draft + flags
 src/app/api/find-source    note → verified jagran.com candidates (or none / unavailable)
+src/app/api/verify         post + note / article URL / clipping → claim-by-claim fact check
 src/app/api/config         what is configured (no secrets)
 src/lib/server/*           AI client, prompts, search, Jagran URL rules + metadata parsing
 src/components/*           the five steps, clipping editor, tone settings
 ```
+
+## How fact-checking works
+
+- The **AI writer and the AI checker are separate calls**. The checker runs at temperature 0, sees only the post and the reference, and is told to use no outside knowledge. Set `AI_VERIFY_MODEL` to use a stronger model for checking.
+- The checker splits the post into claims and marks each one as supported, contradicted, missing from the reference, or her own opinion. Dropping an attribution ("मेयर ने कहा") counts as contradicted. Against her note, any opinion she didn't express counts as missing.
+- **The app decides the verdict in code, not the AI.** The post passes only if it has factual claims and every one is supported. It also needs a non-AI check to confirm that every number in the post appears in the reference (as digits, Devanagari digits or common Hindi number words).
+- For a web source, the server reopens the jagran.com page and checks against its full article text (`articleBody`), not the search snippet.
+- AI checks can still be wrong in either direction, so the app always shows the claim list and lets her open the source.
 
 ## Run locally
 
@@ -78,6 +87,7 @@ See [`.env.example`](.env.example). Summary:
 | --- | --- |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | OpenAI-compatible endpoint for rewriting and source checks |
 | `AI_VISION_MODEL` | Image-capable model for reading handwriting (defaults to `AI_MODEL`) |
+| `AI_VERIFY_MODEL` | Optional model for fact-checking (defaults to `AI_MODEL`, or `AI_VISION_MODEL` for clippings); must support images if clippings are used |
 | `AI_JSON_MODE` | `off` if the provider rejects JSON mode |
 | `SEARCH_PROVIDER`, `TAVILY_API_KEY` / `BRAVE_API_KEY` | Jagran source search |
 | `APP_PASSCODE` | Optional shared passcode. Set it on any public deployment |

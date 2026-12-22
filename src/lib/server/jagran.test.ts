@@ -34,13 +34,14 @@ describe("parseArticleMetadata", () => {
       <meta property="og:title" content="&#x27;मैं गलत लोगों के साथ नहीं&#x27;, फिलिप्स - glenn phillips rejects psl" />
       <meta property="og:description" content="फिलिप्स ने PSL का ऑफर &amp; अनुबंध ठुकराया" />
       <meta property="og:type" content="Article" />
-      <script type="application/ld+json">{"@type": "NewsArticle", "headline": "\\"मैं गलत लोगों के साथ नहीं\\", फिलिप्स", "datePublished": "2026-12-20T19:38:00+05:30"}</script>`;
+      <script type="application/ld+json">{"@type": "NewsArticle", "headline": "\\"मैं गलत लोगों के साथ नहीं\\", फिलिप्स", "datePublished": "2026-12-20T19:38:00+05:30", "articleBody": "\n \n    जागरण संवाददाता, वेलिंगटन।&nbsp;फिलिप्स ने <b>PSL</b> का \\"ऑफर\\" ठुकराया।\n    \n    अनुबंध 2 साल का था।"}</script>`;
     expect(parseArticleMetadata(html)).toEqual({
       canonicalUrl: "https://www.jagran.com/cricket/story-40475467.html",
       title: '"मैं गलत लोगों के साथ नहीं", फिलिप्स',
       description: "फिलिप्स ने PSL का ऑफर & अनुबंध ठुकराया",
       publishedAt: "2026-12-20T19:38:00+05:30",
       isArticle: true,
+      body: 'जागरण संवाददाता, वेलिंगटन। फिलिप्स ने PSL का "ऑफर" ठुकराया। अनुबंध 2 साल का था।',
     });
   });
 

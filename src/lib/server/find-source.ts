@@ -8,6 +8,8 @@ export interface CandidateArticle {
   title: string;
   description: string;
   publishedAt: string | null;
+  /** Article text, used for checking; not sent to the browser. */
+  body: string;
 }
 
 export interface Assessment {
@@ -52,6 +54,7 @@ async function verifyArticle(
     title: meta.title,
     description: meta.description,
     publishedAt: meta.publishedAt,
+    body: meta.body,
   };
 }
 
@@ -111,7 +114,10 @@ export async function findSource(note: string, deps: FindSourceDeps): Promise<Fi
     if (assessments && assessment?.match === "different") return;
     const match: MatchLevel = assessment ? assessment.match as MatchLevel : "unchecked";
     candidates.push({
-      ...article,
+      url: article.url,
+      title: article.title,
+      description: article.description,
+      publishedAt: article.publishedAt,
       match,
       reason: assessment?.reason || UNCHECKED_REASON,
       discrepancies: assessment?.discrepancies ?? [],

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { friendlyMessage, postJson, RequestError } from "@/lib/client/api";
 import { photoToDataUrl } from "@/lib/client/image";
 import { DEFAULT_TONE } from "@/lib/default-tone";
+import { fingerprint } from "@/lib/facts";
 import type {
   FindSourceResult,
   PrintDetails,
@@ -11,7 +12,9 @@ import type {
   SelectedSource,
   SourceCandidate,
   TranscribeResult,
+  VerifyResult,
 } from "@/lib/types";
+import { FactCheck, isCurrent, type CheckState } from "./FactCheck";
 import { StepCheck } from "./StepCheck";
 import { StepEnter, type InputMode } from "./StepEnter";
 import { StepPrepare, type DraftStatus } from "./StepPrepare";
@@ -35,6 +38,10 @@ interface Story {
   source: SelectedSource | null;
   printMode: boolean;
   printDetails: PrintDetails;
+  /** Draft checked against her note (catches AI mistakes). */
+  draftCheck: CheckState;
+  /** Final post checked against the chosen source article or clipping. */
+  sourceCheck: CheckState;
 }
 
 interface ServerConfig {
@@ -60,7 +67,19 @@ const EMPTY_STORY: Story = {
   source: null,
   printMode: false,
   printDetails: { edition: "", date: "", page: "" },
+  draftCheck: { status: "idle" },
+  sourceCheck: { status: "idle" },
 };
+
+type CheckField = "draftCheck" | "sourceCheck";
+
+function draftKey(note: string, draft: string): string {
+  return fingerprint("note", note, draft.trim());
+}
+
+function sourceKey(source: SelectedSource, draft: string): string {
+  return fingerprint(source.kind === "web" ? `web:${source.url}` : `print:${source.clipping}`, draft.trim());
+}
 
 const STEP_LABELS = ["लिखें", "जांचें", "ड्राफ़्ट", "स्रोत", "कॉपी"];
 
@@ -71,6 +90,8 @@ function loadStory(): Story {
     const story = { ...EMPTY_STORY, ...(JSON.parse(raw) as Partial<Story>) };
     // A request that was in flight when the page closed will never finish.
     if (story.search.status === "loading") story.search = { status: "idle" };
+    if (story.draftCheck.status === "loading") story.draftCheck = { status: "idle" };
+    if (story.sourceCheck.status === "loading") story.sourceCheck = { status: "idle" };
     return story;
   } catch {
     return EMPTY_STORY;
@@ -175,9 +196,48 @@ export default function App() {
             },
       );
       setDraftStatus({ state: "ready" });
+      void runCheck(result.draft, note, null);
     } catch (error) {
       setDraftStatus({ state: "error", message: handleError(error) });
     }
+  }
+
+  /** Fact-checks the draft against the source if one is given, otherwise against her note. */
+  async function runCheck(draft: string, note: string, source: SelectedSource | null) {
+    if (!draft.trim()) return;
+    const field: CheckField = source ? "sourceCheck" : "draftCheck";
+    const key = source ? sourceKey(source, draft) : draftKey(note, draft);
+    const reference = !source
+      ? { kind: "note", note }
+      : source.kind === "web"
+        ? { kind: "web", url: source.url }
+        : { kind: "print", clipping: source.clipping };
+    const settle = (next: CheckState) =>
+      setStory((current) => {
+        const check = current[field];
+        return check.status === "loading" && check.key === key ? { ...current, [field]: next } : current;
+      });
+    setStory((current) => ({ ...current, [field]: { status: "loading", key } }));
+    try {
+      const result = await postJson<VerifyResult>("/api/verify", { post: draft, source: reference }, passcode);
+      settle({ status: "done", key, result });
+    } catch (error) {
+      settle({ status: "error", key, message: handleError(error) });
+    }
+  }
+
+  /** Runs the final check unless it already ran (or is running) for this exact post and source. */
+  function ensureFinalCheck(draft: string, source: SelectedSource | null) {
+    const field: CheckField = source ? "sourceCheck" : "draftCheck";
+    const key = source ? sourceKey(source, draft) : draftKey(story.confirmedNote, draft);
+    const check = story[field];
+    if (check.status !== "idle" && check.key === key && check.status !== "error") return;
+    void runCheck(draft, story.confirmedNote, source);
+  }
+
+  function goToReview() {
+    update({ step: 5 });
+    ensureFinalCheck(story.draft, story.source);
   }
 
   async function runSearch(note: string) {
@@ -206,7 +266,17 @@ export default function App() {
     update({
       confirmedNote: note,
       step: 3,
-      ...(changed ? { draft: "", previousDraft: null, flags: [], source: null, printMode: false } : {}),
+      ...(changed
+        ? {
+            draft: "",
+            previousDraft: null,
+            flags: [],
+            source: null,
+            printMode: false,
+            draftCheck: { status: "idle" } as CheckState,
+            sourceCheck: { status: "idle" } as CheckState,
+          }
+        : {}),
     });
     if (changed || !story.draft.trim()) void runRewrite(note);
     const searchedThisNote = story.search.status !== "idle" && story.search.forNote === note;
@@ -228,6 +298,9 @@ export default function App() {
     setPasscode(value);
     setPasscodeInput("");
   }
+
+  const finalKey = story.source ? sourceKey(story.source, story.draft) : draftKey(story.confirmedNote, story.draft);
+  const finalCheck = story.source ? story.sourceCheck : story.draftCheck;
 
   const needsPasscode = Boolean(serverConfig?.passcodeRequired && !passcode);
   const setupMissing = serverConfig && (!serverConfig.aiConfigured || !serverConfig.searchConfigured);
@@ -338,6 +411,19 @@ export default function App() {
             setDraftStatus({ state: "ready" });
           }}
           onOpenTone={() => setToneOpen(true)}
+          factCheck={
+            story.draft.trim() && draftStatus.state !== "loading" ? (
+              <FactCheck
+                check={story.draftCheck}
+                currentKey={draftKey(story.confirmedNote, story.draft)}
+                onRun={() => void runCheck(story.draft, story.confirmedNote, null)}
+                onApplySuggestion={(draft) => {
+                  update({ draft });
+                  void runCheck(draft, story.confirmedNote, null);
+                }}
+              />
+            ) : null
+          }
           searchLabel={searchLabel(story.search)}
           onBack={() => update({ step: 2 })}
           onNext={() => update({ step: 4 })}
@@ -359,7 +445,7 @@ export default function App() {
           printMode={story.printMode}
           onPrintModeChange={(printMode) => update({ printMode })}
           onBack={() => update({ step: 3 })}
-          onNext={() => update({ step: 5 })}
+          onNext={goToReview}
         />
       ) : (
         <StepReview
@@ -367,7 +453,26 @@ export default function App() {
           onDraftChange={(draft) => update({ draft })}
           source={story.source}
           onChangeSource={() => update({ step: 4 })}
-          onRemoveSource={() => update({ source: null })}
+          onRemoveSource={() => {
+            update({ source: null });
+            ensureFinalCheck(story.draft, null);
+          }}
+          factCheck={
+            <FactCheck
+              check={finalCheck}
+              currentKey={finalKey}
+              onRun={() => void runCheck(story.draft, story.confirmedNote, story.source)}
+              onApplySuggestion={(draft) => {
+                update({ draft });
+                void runCheck(draft, story.confirmedNote, story.source);
+              }}
+            />
+          }
+          checkKey={finalKey}
+          verdict={isCurrent(finalCheck, finalKey) ? finalCheck.result.verdict : null}
+          checkSettled={
+            (finalCheck.status === "done" || finalCheck.status === "error") && finalCheck.key === finalKey
+          }
           onBack={() => update({ step: 4 })}
           onStartOver={startOver}
         />

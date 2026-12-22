@@ -18,6 +18,8 @@ export class AiError extends Error {
 
 interface ChatOptions {
   vision?: boolean;
+  /** Use the fact-checking model (AI_VERIFY_MODEL). */
+  verify?: boolean;
   temperature?: number;
 }
 
@@ -42,7 +44,13 @@ export async function chatJson<T>(
   let content: string | null | undefined;
   try {
     const completion = await client.chat.completions.create({
-      model: options.vision ? config.visionModel : config.model,
+      model: options.verify
+        ? options.vision
+          ? config.verifyVisionModel
+          : config.verifyModel
+        : options.vision
+          ? config.visionModel
+          : config.model,
       messages,
       temperature: options.temperature ?? 0.2,
       ...(config.jsonMode ? { response_format: { type: "json_object" as const } } : {}),

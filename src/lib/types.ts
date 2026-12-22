@@ -36,13 +36,35 @@ export interface RewriteResult {
   flags: string[];
 }
 
+export type ClaimStatus = "supported" | "contradicted" | "missing" | "opinion";
+
+export interface CheckedClaim {
+  claim: string;
+  status: ClaimStatus;
+  explanation: string;
+}
+
+/** "pass": every fact is in the reference; "check": something is unconfirmed; "fail": something conflicts. */
+export type Verdict = "pass" | "check" | "fail";
+
+export interface VerifyResult {
+  verdict: Verdict;
+  against: "note" | "article" | "clipping";
+  claims: CheckedClaim[];
+  /** Numbers in the post that the reference does not contain (checked without AI). */
+  unsupportedNumbers: string[];
+  /** Corrected post when something conflicts or is unconfirmed. */
+  suggestion: string | null;
+}
+
 export type ApiErrorCode =
   | "unauthorized"
   | "bad_request"
   | "ai_not_configured"
   | "ai_rate_limited"
   | "ai_error"
-  | "search_unavailable";
+  | "search_unavailable"
+  | "source_unavailable";
 
 export interface ApiErrorBody {
   error: { code: ApiErrorCode; message: string };

@@ -5,6 +5,10 @@ export interface AiConfig {
   baseURL: string | undefined;
   model: string;
   visionModel: string;
+  /** Model for fact-checking; a stronger model than the writer catches more. */
+  verifyModel: string;
+  /** Image-capable model for fact-checking against a newspaper photo. */
+  verifyVisionModel: string;
   jsonMode: boolean;
 }
 
@@ -24,11 +28,15 @@ export function getAiConfig(): AiConfig | null {
   const apiKey = env("AI_API_KEY");
   const model = env("AI_MODEL");
   if (!apiKey || !model) return null;
+  const visionModel = env("AI_VISION_MODEL") ?? model;
+  const verifyModel = env("AI_VERIFY_MODEL");
   return {
     apiKey,
     baseURL: env("AI_BASE_URL"),
     model,
-    visionModel: env("AI_VISION_MODEL") ?? model,
+    visionModel,
+    verifyModel: verifyModel ?? model,
+    verifyVisionModel: verifyModel ?? visionModel,
     jsonMode: env("AI_JSON_MODE") !== "off",
   };
 }

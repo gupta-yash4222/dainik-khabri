@@ -26,7 +26,11 @@ export interface ArticleMetadata {
   description: string;
   publishedAt: string | null;
   isArticle: boolean;
+  /** Full article text from the JSON-LD articleBody ("" if the page has none). */
+  body: string;
 }
+
+const MAX_BODY_CHARS = 8000;
 
 const ENTITIES: Record<string, string> = {
   amp: "&",
@@ -69,6 +73,23 @@ function jsonLdString(html: string, key: string): string | null {
   }
 }
 
+/** Jagran's articleBody contains raw newlines (invalid JSON), HTML entities and sometimes tags. */
+function articleBody(html: string): string {
+  const match = html.match(/"articleBody"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (!match) return "";
+  let text = match[1].replace(/[\u0000-\u001F]+/g, " ");
+  try {
+    text = JSON.parse(`"${text}"`) as string;
+  } catch {
+    // keep the raw text
+  }
+  return decodeEntities(text.replace(/<[^>]+>/g, " "))
+    .replace(/[ \t\u00A0]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .trim()
+    .slice(0, MAX_BODY_CHARS);
+}
+
 /** Removes the English slug Jagran appends to Hindi og:title values. */
 function cleanTitle(title: string): string {
   const parts = title.split(" - ");
@@ -98,5 +119,6 @@ export function parseArticleMetadata(html: string): ArticleMetadata {
     description,
     publishedAt,
     isArticle,
+    body: articleBody(html),
   };
 }

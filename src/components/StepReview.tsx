@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import twitter from "twitter-text";
 import { composePost, printLabel } from "@/lib/citation";
-import type { SelectedSource } from "@/lib/types";
+import type { SelectedSource, Verdict } from "@/lib/types";
 import { Alert, Button, Card, StepTitle } from "./ui";
 
 export function StepReview({
@@ -12,6 +12,10 @@ export function StepReview({
   source,
   onChangeSource,
   onRemoveSource,
+  factCheck,
+  checkKey,
+  verdict,
+  checkSettled,
   onBack,
   onStartOver,
 }: {
@@ -20,10 +24,26 @@ export function StepReview({
   source: SelectedSource | null;
   onChangeSource: () => void;
   onRemoveSource: () => void;
+  factCheck: ReactNode;
+  /** Identifies the post and source the latest check applies to. */
+  checkKey: string;
+  /** Verdict of the check for exactly this post and source, if it has finished. */
+  verdict: Verdict | null;
+  /** The check for this post and source has finished or failed. */
+  checkSettled: boolean;
   onBack: () => void;
   onStartOver: () => void;
 }) {
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
+  const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
+  const verified = Boolean(source) && verdict === "pass";
+  const confirmed = confirmedKey === checkKey;
+  const canCopy = Boolean(draft.trim()) && (verified || confirmed);
+  const confirmLabel = !source
+    ? "इस खबर का कोई स्रोत नहीं जुड़ा है। मैंने खुद पक्का कर लिया है कि हर बात सही है।"
+    : verdict === "fail"
+      ? "मैंने स्रोत खुद पढ़ लिया है। पोस्ट सही है, ऊपर की जांच गलत है।"
+      : "मैंने स्रोत खुद पढ़कर पोस्ट की हर बात जांच ली है।";
   const post = composePost(draft, source);
   const { weightedLength } = twitter.parseTweet(post);
   const over = weightedLength > 280;
@@ -92,6 +112,11 @@ export function StepReview({
       </div>
 
       <div className="mt-5">
+        <p className="mb-2 font-semibold">तथ्यों की जांच</p>
+        {factCheck}
+      </div>
+
+      <div className="mt-5">
         <p className="mb-2 font-semibold">X पर ऐसी दिखेगी:</p>
         <div className="whitespace-pre-wrap break-words rounded-2xl bg-stone-100 p-4 leading-relaxed">{post}</div>
         <p className={`mt-1 text-sm ${over ? "font-semibold text-red-800" : "text-stone-600"}`}>
@@ -101,7 +126,21 @@ export function StepReview({
       </div>
 
       <div className="mt-5 space-y-3">
-        <Button className="w-full" onClick={copy} disabled={!draft.trim()}>
+        {!verified && checkSettled && (
+          <label className="flex items-start gap-3 rounded-xl border-2 border-amber-400 bg-amber-50 p-3">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(event) => setConfirmedKey(event.target.checked ? checkKey : null)}
+              className="mt-1 h-5 w-5 shrink-0 accent-orange-700"
+            />
+            <span>{confirmLabel}</span>
+          </label>
+        )}
+        {!canCopy && !checkSettled && (
+          <p className="text-sm text-stone-600">तथ्यों की जांच पूरी होने के बाद पोस्ट कॉपी कर सकेंगे।</p>
+        )}
+        <Button className="w-full" onClick={copy} disabled={!canCopy}>
           📋 पोस्ट कॉपी करें
         </Button>
         {copied === "ok" && <Alert tone="success">कॉपी हो गया ✓ अब X ऐप खोलें और पेस्ट करें।</Alert>}

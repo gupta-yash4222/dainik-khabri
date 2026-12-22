@@ -41,6 +41,7 @@ const MESSAGES: Record<ClientErrorCode, string> = {
   ai_rate_limited: "AI सेवा की सीमा पूरी हो गई है। थोड़ी देर बाद फिर कोशिश करें।",
   ai_error: "AI से जवाब नहीं मिल सका। फिर कोशिश करें।",
   search_unavailable: "अभी खोज नहीं हो पा रही है।",
+  source_unavailable: "दैनिक जागरण का लेख अभी खुल नहीं पा रहा। थोड़ी देर बाद फिर जांचें।",
 };
 
 export function friendlyMessage(error: unknown): string {

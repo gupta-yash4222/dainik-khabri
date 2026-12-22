@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatJson } from "@/lib/server/ai";
 import { getSearchConfig } from "@/lib/server/config";
+import { fetchHtml, USER_AGENT } from "@/lib/server/fetch-page";
 import { findSource, type Assessment } from "@/lib/server/find-source";
 import { apiError, checkPasscode, readBody } from "@/lib/server/http";
 import { ASSESS_SYSTEM, QUERY_SYSTEM } from "@/lib/server/prompts";
@@ -27,17 +28,7 @@ const assessSchema = z.object({
   ),
 });
 
-const USER_AGENT = "DainikKhabari/0.1 (source check for a personal news digest)";
-
-async function fetchHtml(url: string) {
-  const response = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Accept: "text/html", "Accept-Language": "hi,en;q=0.8" },
-    redirect: "follow",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) return null;
-  return { finalUrl: response.url || url, html: await response.text() };
-}
+const ASSESS_BODY_CHARS = 1200;
 
 export async function POST(request: Request) {
   const denied = checkPasscode(request);
@@ -60,7 +51,8 @@ export async function POST(request: Request) {
         const list = articles
           .map(
             (a, i) =>
-              `[${i}] Headline: ${a.title}\nPublished: ${a.publishedAt ?? "unknown"}\nDescription: ${a.description}`,
+              `[${i}] Headline: ${a.title}\nPublished: ${a.publishedAt ?? "unknown"}\nDescription: ${a.description}` +
+              (a.body ? `\nArticle start: ${a.body.slice(0, ASSESS_BODY_CHARS)}` : ""),
           )
           .join("\n\n");
         const reply = await chatJson(assessSchema, [
