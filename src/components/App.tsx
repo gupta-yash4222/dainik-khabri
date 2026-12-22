@@ -1,47 +1,52 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { friendlyMessage, postJson, RequestError } from "@/lib/client/api";
 import { photoToDataUrl } from "@/lib/client/image";
 import { DEFAULT_TONE } from "@/lib/default-tone";
+import { DEFAULT_EDITION, isKnownEdition, todayInIndia } from "@/lib/editions";
 import { fingerprint } from "@/lib/facts";
 import type {
-  FindSourceResult,
-  PrintDetails,
-  RewriteResult,
+  FindOnlineResult,
+  Interpretation,
+  MatchStoryResult,
+  NewspaperStory,
+  OnlineCandidate,
+  ProofreadResult,
   SelectedSource,
-  SourceCandidate,
   TranscribeResult,
   VerifyResult,
 } from "@/lib/types";
 import { FactCheck, isCurrent, type CheckState } from "./FactCheck";
-import { StepCheck } from "./StepCheck";
-import { StepEnter, type InputMode } from "./StepEnter";
-import { StepPrepare, type DraftStatus } from "./StepPrepare";
-import { StepReview } from "./StepReview";
-import { StepSource, type SearchState } from "./StepSource";
-import { ToneSettings } from "./ToneSettings";
+import { Settings } from "./Settings";
+import { StepFinal, type ProofreadState } from "./StepFinal";
+import { StepNewspaper, type MatchState } from "./StepNewspaper";
+import { StepOnline, type OnlineState } from "./StepOnline";
+import { StepWrite, type InputMode, type InterpretState } from "./StepWrite";
 import { Alert, Button, Card, StepTitle } from "./ui";
 
-type Step = 1 | 2 | 3 | 4 | 5;
+type Step = 1 | 2 | 3 | 4;
 
 interface Story {
   step: Step;
   inputMode: InputMode;
   note: string;
   unclear: string[];
+  interpretation: InterpretState;
+  /** The note she confirmed on page 1; everything after page 1 is about this text. */
   confirmedNote: string;
-  draft: string;
-  previousDraft: string | null;
-  flags: string[];
-  search: SearchState;
+  city: string;
+  date: string;
+  match: MatchState;
+  /** The printed story she confirmed on page 2. */
+  newspaper: NewspaperStory | null;
+  online: OnlineState;
   source: SelectedSource | null;
-  printMode: boolean;
-  printDetails: PrintDetails;
-  /** Draft checked against her note (catches AI mistakes). */
-  draftCheck: CheckState;
-  /** Final post checked against the chosen source article or clipping. */
-  sourceCheck: CheckState;
+  /** The source was chosen by the app (latest article or fallback), not by her; a new search may replace it. */
+  sourceAuto: boolean;
+  proofread: ProofreadState;
+  post: string;
+  check: CheckState;
 }
 
 interface ServerConfig {
@@ -50,51 +55,82 @@ interface ServerConfig {
   searchConfigured: boolean;
 }
 
-const STORY_KEY = "mn:story:v1";
+const STORY_KEY = "mn:story:v2";
 const TONE_KEY = "mn:tone:v1";
+const CITY_KEY = "mn:city:v1";
 const PASSCODE_KEY = "mn:passcode:v1";
 
-const EMPTY_STORY: Story = {
-  step: 1,
-  inputMode: "type",
-  note: "",
-  unclear: [],
-  confirmedNote: "",
-  draft: "",
-  previousDraft: null,
-  flags: [],
-  search: { status: "idle" },
+const STEP_LABELS = ["खबर", "अख़बार", "स्रोत", "जांच"];
+
+function emptyStory(city: string): Story {
+  return {
+    step: 1,
+    inputMode: "type",
+    note: "",
+    unclear: [],
+    interpretation: { status: "idle" },
+    confirmedNote: "",
+    city,
+    date: todayInIndia(),
+    match: { status: "idle" },
+    newspaper: null,
+    online: { status: "idle" },
+    source: null,
+    sourceAuto: false,
+    proofread: { status: "idle" },
+    post: "",
+    check: { status: "idle" },
+  };
+}
+
+/** Everything that depends on the printed story, cleared when the story changes. */
+const AFTER_NEWSPAPER = {
+  online: { status: "idle" } as OnlineState,
   source: null,
-  printMode: false,
-  printDetails: { edition: "", date: "", page: "" },
-  draftCheck: { status: "idle" },
-  sourceCheck: { status: "idle" },
-};
+  sourceAuto: false,
+  proofread: { status: "idle" } as ProofreadState,
+  post: "",
+  check: { status: "idle" } as CheckState,
+} satisfies Partial<Story>;
 
-type CheckField = "draftCheck" | "sourceCheck";
-
-function draftKey(note: string, draft: string): string {
-  return fingerprint("note", note, draft.trim());
+function storyKey(story: NewspaperStory): string {
+  return story.origin === "epaper" ? `epaper:${story.id}` : `photo:${fingerprint(story.imageUrl)}`;
 }
 
-function sourceKey(source: SelectedSource, draft: string): string {
-  return fingerprint(source.kind === "web" ? `web:${source.url}` : `print:${source.clipping}`, draft.trim());
+function onlineUrl(source: SelectedSource | null): string | null {
+  return source?.kind === "web" ? source.url : null;
 }
 
-const STEP_LABELS = ["लिखें", "जांचें", "ड्राफ़्ट", "स्रोत", "कॉपी"];
+function checkKey(newspaper: NewspaperStory, source: SelectedSource | null, post: string): string {
+  return fingerprint(storyKey(newspaper), onlineUrl(source) ?? "print", post.trim());
+}
+
+function proofreadKey(note: string, newspaper: NewspaperStory, tone: string): string {
+  return fingerprint(note, storyKey(newspaper), tone);
+}
+
+function loadCity(): string {
+  const city = localStorage.getItem(CITY_KEY);
+  return city && isKnownEdition(city) ? city : DEFAULT_EDITION;
+}
 
 function loadStory(): Story {
+  const empty = emptyStory(loadCity());
   try {
     const raw = localStorage.getItem(STORY_KEY);
-    if (!raw) return EMPTY_STORY;
-    const story = { ...EMPTY_STORY, ...(JSON.parse(raw) as Partial<Story>) };
+    if (!raw) return empty;
+    const story: Story = { ...empty, ...(JSON.parse(raw) as Partial<Story>) };
     // A request that was in flight when the page closed will never finish.
-    if (story.search.status === "loading") story.search = { status: "idle" };
-    if (story.draftCheck.status === "loading") story.draftCheck = { status: "idle" };
-    if (story.sourceCheck.status === "loading") story.sourceCheck = { status: "idle" };
+    if (story.interpretation.status === "loading") story.interpretation = { status: "idle" };
+    if (story.match.status === "loading") story.match = { status: "idle" };
+    if (story.online.status === "loading") story.online = { status: "idle" };
+    if (story.proofread.status === "loading") story.proofread = { status: "idle" };
+    if (story.check.status === "loading") story.check = { status: "idle" };
+    if (!story.newspaper && story.step > 2) story.step = 2;
+    if (!story.confirmedNote && story.step > 1) story.step = 1;
     return story;
   } catch {
-    return EMPTY_STORY;
+    return empty;
   }
 }
 
@@ -102,38 +138,33 @@ function saveStory(story: Story) {
   try {
     localStorage.setItem(STORY_KEY, JSON.stringify(story));
   } catch {
-    // Storage full (large clipping): keep the text, drop the image.
+    // Storage full (large photo clipping): keep her text, drop the clipping.
     try {
-      const withoutImage = story.source?.kind === "print" ? { ...story, source: null } : story;
-      localStorage.setItem(STORY_KEY, JSON.stringify(withoutImage));
+      const withoutPhoto =
+        story.newspaper?.origin === "photo"
+          ? { ...story, ...AFTER_NEWSPAPER, newspaper: null, step: Math.min(story.step, 2) as Step }
+          : story;
+      localStorage.setItem(STORY_KEY, JSON.stringify(withoutPhoto));
     } catch {
       // ignore
     }
   }
 }
 
-function searchLabel(search: SearchState): string {
-  if (search.status === "loading") return "🔎 साथ-साथ दैनिक जागरण की वेबसाइट पर स्रोत खोजा जा रहा है…";
-  if (search.status === "error") return "⚠️ स्रोत की खोज नहीं हो सकी। अगले चरण में फिर कोशिश कर सकते हैं।";
-  if (search.status === "done") {
-    return search.result.status === "found"
-      ? `✓ दैनिक जागरण की वेबसाइट पर ${search.result.candidates.length} मिलते-जुलते लेख मिले।`
-      : "वेबसाइट पर लेख नहीं मिला। अगले चरण में अख़बार की फ़ोटो लगा सकते हैं।";
-  }
-  return "";
-}
-
 export default function App() {
   const [story, setStory] = useState<Story>(loadStory);
+  const storyRef = useRef(story);
+  const latestMatch = useRef<string | null>(null);
   const [tone, setTone] = useState(() => localStorage.getItem(TONE_KEY) ?? DEFAULT_TONE);
+  const [defaultCity, setDefaultCity] = useState(loadCity);
   const [passcode, setPasscode] = useState<string | null>(() => localStorage.getItem(PASSCODE_KEY));
   const [passcodeInput, setPasscodeInput] = useState("");
   const [serverConfig, setServerConfig] = useState<ServerConfig | null>(null);
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [notePhoto, setNotePhoto] = useState<string | null>(null);
+  const [paperPhoto, setPaperPhoto] = useState<string | null>(null);
   const [transcribing, setTranscribing] = useState(false);
   const [transcribeProblem, setTranscribeProblem] = useState<string | null>(null);
-  const [draftStatus, setDraftStatus] = useState<DraftStatus>({ state: "idle" });
-  const [toneOpen, setToneOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     fetch("/api/config")
@@ -142,7 +173,10 @@ export default function App() {
       .catch(() => setServerConfig(null));
   }, []);
 
-  useEffect(() => saveStory(story), [story]);
+  useEffect(() => {
+    storyRef.current = story;
+    saveStory(story);
+  }, [story]);
 
   const update = (patch: Partial<Story>) => setStory((current) => ({ ...current, ...patch }));
 
@@ -154,23 +188,26 @@ export default function App() {
     return friendlyMessage(error);
   }
 
-  async function choosePhoto(file: File) {
+  // ---- Page 1: her note -------------------------------------------------------------------
+
+  async function chooseNotePhoto(file: File) {
     setTranscribeProblem(null);
     try {
-      setPhoto(await photoToDataUrl(file, 1600));
+      setNotePhoto(await photoToDataUrl(file, 1600));
     } catch {
       setTranscribeProblem("यह फ़ोटो खुल नहीं सकी। दूसरी फ़ोटो चुनें।");
     }
   }
 
   async function transcribe() {
-    if (!photo) return;
+    if (!notePhoto) return;
     setTranscribing(true);
     setTranscribeProblem(null);
     try {
-      const result = await postJson<TranscribeResult>("/api/transcribe", { image: photo }, passcode);
+      const result = await postJson<TranscribeResult>("/api/transcribe", { image: notePhoto }, passcode);
       if (result.readable) {
-        update({ note: result.text, unclear: result.unclear, step: 2 });
+        update({ note: result.text, unclear: result.unclear });
+        void interpret(result.text);
       } else {
         setTranscribeProblem(result.problem ?? "फ़ोटो में लिखावट साफ़ नहीं दिखी।");
       }
@@ -181,114 +218,205 @@ export default function App() {
     }
   }
 
-  async function runRewrite(note: string) {
-    setDraftStatus({ state: "loading" });
-    try {
-      const result = await postJson<RewriteResult>("/api/rewrite", { note, tone }, passcode);
+  async function interpret(text: string) {
+    const note = text.trim();
+    if (!note) return;
+    const settle = (next: InterpretState) =>
       setStory((current) =>
-        current.confirmedNote !== note
-          ? current
-          : {
-              ...current,
-              previousDraft: current.draft.trim() ? current.draft : current.previousDraft,
-              draft: result.draft,
-              flags: result.flags,
-            },
-      );
-      setDraftStatus({ state: "ready" });
-      void runCheck(result.draft, note, null);
-    } catch (error) {
-      setDraftStatus({ state: "error", message: handleError(error) });
-    }
-  }
-
-  /** Fact-checks the draft against the source if one is given, otherwise against her note. */
-  async function runCheck(draft: string, note: string, source: SelectedSource | null) {
-    if (!draft.trim()) return;
-    const field: CheckField = source ? "sourceCheck" : "draftCheck";
-    const key = source ? sourceKey(source, draft) : draftKey(note, draft);
-    const reference = !source
-      ? { kind: "note", note }
-      : source.kind === "web"
-        ? { kind: "web", url: source.url }
-        : { kind: "print", clipping: source.clipping };
-    const settle = (next: CheckState) =>
-      setStory((current) => {
-        const check = current[field];
-        return check.status === "loading" && check.key === key ? { ...current, [field]: next } : current;
-      });
-    setStory((current) => ({ ...current, [field]: { status: "loading", key } }));
-    try {
-      const result = await postJson<VerifyResult>("/api/verify", { post: draft, source: reference }, passcode);
-      settle({ status: "done", key, result });
-    } catch (error) {
-      settle({ status: "error", key, message: handleError(error) });
-    }
-  }
-
-  /** Runs the final check unless it already ran (or is running) for this exact post and source. */
-  function ensureFinalCheck(draft: string, source: SelectedSource | null) {
-    const field: CheckField = source ? "sourceCheck" : "draftCheck";
-    const key = source ? sourceKey(source, draft) : draftKey(story.confirmedNote, draft);
-    const check = story[field];
-    if (check.status !== "idle" && check.key === key && check.status !== "error") return;
-    void runCheck(draft, story.confirmedNote, source);
-  }
-
-  function goToReview() {
-    update({ step: 5 });
-    ensureFinalCheck(story.draft, story.source);
-  }
-
-  async function runSearch(note: string) {
-    setStory((current) => ({ ...current, search: { status: "loading", forNote: note } }));
-    try {
-      const result = await postJson<FindSourceResult>("/api/find-source", { note }, passcode);
-      setStory((current) =>
-        current.search.status === "loading" && current.search.forNote === note
-          ? { ...current, search: { status: "done", forNote: note, result } }
+        current.interpretation.status === "loading" && current.interpretation.forNote === note
+          ? { ...current, interpretation: next }
           : current,
       );
+    update({ interpretation: { status: "loading", forNote: note } });
+    try {
+      const result = await postJson<Interpretation>("/api/interpret", { note }, passcode);
+      settle({ status: "done", forNote: note, result });
     } catch (error) {
-      const message = handleError(error);
-      setStory((current) =>
-        current.search.status === "loading" && current.search.forNote === note
-          ? { ...current, search: { status: "error", forNote: note, message } }
-          : current,
-      );
+      settle({ status: "error", forNote: note, message: handleError(error) });
     }
   }
 
   function confirmNote() {
     const note = story.note.trim();
     if (!note) return;
-    const changed = note !== story.confirmedNote;
+    if (note === story.confirmedNote) {
+      update({ step: 2 });
+      return;
+    }
+    // A changed note needs a fresh proofread and check, but the newspaper story can stay.
     update({
       confirmedNote: note,
-      step: 3,
-      ...(changed
-        ? {
-            draft: "",
-            previousDraft: null,
-            flags: [],
-            source: null,
-            printMode: false,
-            draftCheck: { status: "idle" } as CheckState,
-            sourceCheck: { status: "idle" } as CheckState,
-          }
-        : {}),
+      step: 2,
+      proofread: { status: "idle" },
+      post: "",
+      check: { status: "idle" },
     });
-    if (changed || !story.draft.trim()) void runRewrite(note);
-    const searchedThisNote = story.search.status !== "idle" && story.search.forNote === note;
-    if (changed || !searchedThisNote || story.search.status === "error") void runSearch(note);
+  }
+
+  // ---- Page 2: the newspaper story --------------------------------------------------------
+
+  async function choosePaperPhoto(file: File) {
+    try {
+      const image = await photoToDataUrl(file, 2000);
+      setPaperPhoto(image);
+      void matchStory(image, story.city, story.date);
+    } catch {
+      update({ match: { status: "error", message: "यह फ़ोटो खुल नहीं सकी। दूसरी फ़ोटो चुनें।" } });
+    }
+  }
+
+  async function matchStory(image: string | null, city: string, date: string) {
+    if (!image) return;
+    const token = fingerprint(image.slice(-2000), city, date);
+    const isLatest = () => latestMatch.current === token;
+    latestMatch.current = token;
+    update({ match: { status: "loading" } });
+    try {
+      const result = await postJson<MatchStoryResult>(
+        "/api/match-story",
+        { image, city, date, note: storyRef.current.confirmedNote },
+        passcode,
+      );
+      if (isLatest()) update({ match: { status: "done", result, city, date } });
+    } catch (error) {
+      const message = handleError(error);
+      if (isLatest()) update({ match: { status: "error", message } });
+    }
+  }
+  function changeEdition(patch: { city?: string; date?: string }) {
+    const city = patch.city ?? story.city;
+    const date = patch.date ?? story.date;
+    update({ city, date });
+    if (paperPhoto && story.match.status !== "idle") void matchStory(paperPhoto, city, date);
+  }
+
+  function selectNewspaper(newspaper: NewspaperStory) {
+    const same = story.newspaper && storyKey(story.newspaper) === storyKey(newspaper);
+    update(same ? { newspaper } : { newspaper, ...AFTER_NEWSPAPER });
+  }
+
+  function goToOnline() {
+    const newspaper = story.newspaper;
+    if (!newspaper) return;
+    update({ step: 3 });
+    const key = storyKey(newspaper);
+    const search = story.online;
+    if (search.status === "idle" || search.status === "error" || search.forKey !== key) void findOnline(newspaper);
+  }
+
+  // ---- Page 3: livehindustan.com source ---------------------------------------------------
+
+  async function findOnline(newspaper: NewspaperStory) {
+    const key = storyKey(newspaper);
+    const settle = (next: OnlineState, source: SelectedSource | null) =>
+      setStory((current) => {
+        if (current.online.status !== "loading" || current.online.forKey !== key) return current;
+        // Never override a source she chose herself; an automatic one is replaced by the new result.
+        if (current.source && !current.sourceAuto) return { ...current, online: next };
+        if (!source) return { ...current, online: next };
+        return { ...current, online: next, source, sourceAuto: true };
+      });
+    update({ online: { status: "loading", forKey: key } });
+    try {
+      const result = await postJson<FindOnlineResult>("/api/find-online", { story: newspaper }, passcode);
+      let source: SelectedSource | null = null;
+      if (result.status === "none") {
+        source = { kind: "print", story: newspaper };
+      } else if (result.pick) {
+        const pick = result.candidates.find((candidate) => candidate.url === result.pick);
+        if (pick) source = { kind: "web", url: pick.url, title: pick.title, publishedAt: pick.publishedAt };
+      }
+      settle({ status: "done", forKey: key, result }, source);
+    } catch (error) {
+      const message = handleError(error);
+      settle({ status: "error", forKey: key, message }, { kind: "print", story: newspaper });
+    }
+  }
+
+  function selectWeb(candidate: OnlineCandidate) {
+    update({
+      source: { kind: "web", url: candidate.url, title: candidate.title, publishedAt: candidate.publishedAt },
+      sourceAuto: false,
+    });
+  }
+
+  function goToFinal() {
+    const { newspaper, source } = story;
+    if (!newspaper || !source) return;
+    update({ step: 4 });
+    const key = proofreadKey(story.confirmedNote, newspaper, tone);
+    const proofread = story.proofread;
+    if (!story.post.trim() || proofread.status === "idle" || proofread.key !== key) {
+      void runProofread(newspaper, source);
+    } else {
+      ensureCheck(story.post, newspaper, source);
+    }
+  }
+
+  // ---- Page 4: proofread, fact-check, post ------------------------------------------------
+
+  async function runProofread(newspaper: NewspaperStory, source: SelectedSource) {
+    const note = story.confirmedNote;
+    const key = proofreadKey(note, newspaper, tone);
+    // Until the corrected text arrives, her own words are the post.
+    update({ proofread: { status: "loading", key }, post: note, check: { status: "idle" } });
+    let post = note;
+    try {
+      const result = await postJson<ProofreadResult>("/api/proofread", { post: note, story: newspaper, tone }, passcode);
+      const current = storyRef.current;
+      if (current.proofread.status !== "loading" || current.proofread.key !== key) return;
+      // Keep any edits she made while waiting.
+      post = current.post === note ? result.corrected : current.post;
+      update({ proofread: { status: "done", key, result }, post });
+    } catch (error) {
+      const message = handleError(error);
+      const current = storyRef.current;
+      if (current.proofread.status !== "loading" || current.proofread.key !== key) return;
+      post = current.post;
+      update({ proofread: { status: "error", key, message } });
+    }
+    void runCheck(post, newspaper, storyRef.current.source ?? source);
+  }
+
+  async function runCheck(post: string, newspaper: NewspaperStory, source: SelectedSource | null) {
+    if (!post.trim()) return;
+    const key = checkKey(newspaper, source, post);
+    const settle = (next: CheckState) =>
+      setStory((current) =>
+        current.check.status === "loading" && current.check.key === key ? { ...current, check: next } : current,
+      );
+    update({ check: { status: "loading", key } });
+    try {
+      const result = await postJson<VerifyResult>(
+        "/api/verify",
+        { post, story: newspaper, onlineUrl: onlineUrl(source) },
+        passcode,
+      );
+      settle({ status: "done", key, result });
+    } catch (error) {
+      settle({ status: "error", key, message: handleError(error) });
+    }
+  }
+
+  /** Runs the check unless it already ran (or is running) for this exact post and source. */
+  function ensureCheck(post: string, newspaper: NewspaperStory, source: SelectedSource | null) {
+    const key = checkKey(newspaper, source, post);
+    const check = story.check;
+    if (check.status !== "idle" && check.status !== "error" && check.key === key) return;
+    void runCheck(post, newspaper, source);
+  }
+
+  function applyVersion(text: string) {
+    update({ post: text });
+    if (story.newspaper) void runCheck(text, story.newspaper, story.source);
   }
 
   function startOver() {
-    if (!window.confirm("नई खबर शुरू करें? अभी का नोट, ड्राफ़्ट और स्रोत हट जाएंगे।")) return;
-    setStory(EMPTY_STORY);
-    setPhoto(null);
+    if (!window.confirm("नई खबर शुरू करें? अभी की खबर, अख़बार की फ़ोटो और स्रोत हट जाएंगे।")) return;
+    setStory(emptyStory(defaultCity));
+    setNotePhoto(null);
+    setPaperPhoto(null);
     setTranscribeProblem(null);
-    setDraftStatus({ state: "idle" });
   }
 
   function savePasscode() {
@@ -299,36 +427,166 @@ export default function App() {
     setPasscodeInput("");
   }
 
-  const finalKey = story.source ? sourceKey(story.source, story.draft) : draftKey(story.confirmedNote, story.draft);
-  const finalCheck = story.source ? story.sourceCheck : story.draftCheck;
-
   const needsPasscode = Boolean(serverConfig?.passcodeRequired && !passcode);
-  const setupMissing = serverConfig && (!serverConfig.aiConfigured || !serverConfig.searchConfigured);
+  const { newspaper, source } = story;
+  const finalKey = newspaper ? checkKey(newspaper, source, story.post) : "";
+  const furthest: Step = !story.confirmedNote ? 1 : !newspaper ? 2 : !source ? 3 : 4;
+
+  let page: ReactNode;
+  if (needsPasscode) {
+    page = (
+      <Card>
+        <StepTitle hint="यह ऐप पासकोड से सुरक्षित है। एक बार डालने पर याद रहेगा।">पासकोड डालें</StepTitle>
+        <form
+          className="flex flex-col gap-3 sm:flex-row"
+          onSubmit={(event) => {
+            event.preventDefault();
+            savePasscode();
+          }}
+        >
+          <input
+            type="password"
+            value={passcodeInput}
+            onChange={(event) => setPasscodeInput(event.target.value)}
+            autoComplete="current-password"
+            aria-label="पासकोड"
+            className="min-h-12 flex-1 rounded-xl border-2 border-stone-300 px-3 focus:border-orange-600 focus:outline-none"
+          />
+          <Button type="submit" disabled={!passcodeInput.trim()}>
+            आगे बढ़ें
+          </Button>
+        </form>
+      </Card>
+    );
+  } else if (story.step === 1 || !story.confirmedNote) {
+    page = (
+      <StepWrite
+        mode={story.inputMode}
+        onModeChange={(inputMode) => {
+          update({ inputMode });
+          setTranscribeProblem(null);
+        }}
+        note={story.note}
+        onNoteChange={(note) => update({ note })}
+        photo={notePhoto}
+        onPhoto={chooseNotePhoto}
+        transcribing={transcribing}
+        transcribeProblem={transcribeProblem}
+        onTranscribe={transcribe}
+        unclear={story.unclear}
+        interpretation={story.interpretation}
+        onInterpret={() => void interpret(story.note)}
+        onConfirm={confirmNote}
+      />
+    );
+  } else if (story.step === 2 || !newspaper) {
+    page = (
+      <StepNewspaper
+        city={story.city}
+        onCityChange={(city) => changeEdition({ city })}
+        date={story.date}
+        onDateChange={(date) => changeEdition({ date })}
+        photo={paperPhoto}
+        onPhoto={choosePaperPhoto}
+        match={story.match}
+        onSearch={() => void matchStory(paperPhoto, story.city, story.date)}
+        selected={newspaper}
+        onSelect={selectNewspaper}
+        onUsePhoto={(clipping) => {
+          const reading = story.match.status === "done" ? story.match.result.reading : null;
+          selectNewspaper({
+            origin: "photo",
+            id: "",
+            city: story.city,
+            date: story.date,
+            page: reading?.page ?? null,
+            headline: reading?.headline ?? "",
+            kicker: "",
+            text: reading?.text ?? "",
+            imageUrl: clipping,
+          });
+        }}
+        onBack={() => update({ step: 1 })}
+        onNext={goToOnline}
+      />
+    );
+  } else if (story.step === 3 || !source) {
+    page = (
+      <StepOnline
+        story={newspaper}
+        search={story.online}
+        source={source}
+        onSelectWeb={selectWeb}
+        onUsePrint={() => update({ source: { kind: "print", story: newspaper }, sourceAuto: false })}
+        onRetry={() => void findOnline(newspaper)}
+        onBack={() => update({ step: 2 })}
+        onNext={goToFinal}
+      />
+    );
+  } else {
+    const check = story.check;
+    page = (
+      <StepFinal
+        note={story.confirmedNote}
+        story={newspaper}
+        source={source}
+        proofread={story.proofread}
+        onRetryProofread={() => void runProofread(newspaper, source)}
+        post={story.post}
+        onPostChange={(post) => update({ post })}
+        onUseVersion={applyVersion}
+        factCheck={
+          story.proofread.status === "loading" ? null : (
+            <FactCheck
+              check={check}
+              currentKey={finalKey}
+              onRun={() => void runCheck(story.post, newspaper, source)}
+              onApplySuggestion={applyVersion}
+            />
+          )
+        }
+        checkKey={finalKey}
+        verdict={isCurrent(check, finalKey) ? check.result.verdict : null}
+        checkSettled={(check.status === "done" || check.status === "error") && check.key === finalKey}
+        onChangeSource={() => update({ step: 3 })}
+        onBack={() => update({ step: 3 })}
+        onStartOver={startOver}
+      />
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-3xl px-3 pb-16 pt-4 sm:px-5">
       <header className="mb-4 flex items-center justify-between gap-3">
-        <h1 className="text-xl font-extrabold text-orange-800 sm:text-2xl">📰 अख़बार से X पोस्ट</h1>
-        <Button variant="link" onClick={() => setToneOpen(true)}>
-          🎨 अंदाज़
+        <h1 className="text-xl font-extrabold text-orange-800 sm:text-2xl">📰 हिंदुस्तान से X पोस्ट</h1>
+        <Button variant="link" onClick={() => setSettingsOpen(true)}>
+          ⚙️ सेटिंग
         </Button>
       </header>
 
       <nav aria-label="चरण" className="mb-4">
-        <ol className="grid grid-cols-5 gap-1 text-center text-xs sm:text-sm">
+        <ol className="grid grid-cols-4 gap-1 text-center text-xs sm:text-sm">
           {STEP_LABELS.map((label, index) => {
             const number = (index + 1) as Step;
             const current = number === story.step;
-            const done = number < story.step;
+            const reachable = number <= furthest && !current;
             return (
               <li key={label}>
                 <button
                   type="button"
-                  disabled={!done}
+                  disabled={!reachable}
                   aria-current={current ? "step" : undefined}
-                  onClick={() => update({ step: number })}
+                  onClick={() => {
+                    if (number === 3) goToOnline();
+                    else if (number === 4) goToFinal();
+                    else update({ step: number });
+                  }}
                   className={`w-full rounded-lg px-1 py-2 font-semibold ${
-                    current ? "bg-orange-700 text-white" : done ? "bg-orange-100 text-orange-900 underline" : "bg-stone-200 text-stone-500"
+                    current
+                      ? "bg-orange-700 text-white"
+                      : reachable
+                        ? "bg-orange-100 text-orange-900 underline"
+                        : "bg-stone-200 text-stone-500"
                   }`}
                 >
                   {number}. {label}
@@ -339,154 +597,37 @@ export default function App() {
         </ol>
       </nav>
 
-      {setupMissing && (
+      {serverConfig && (!serverConfig.aiConfigured || !serverConfig.searchConfigured) && (
         <div className="mb-4">
-          <Alert tone="warning" title="सेटअप अधूरा है (Setup incomplete)">
+          <Alert tone={serverConfig.aiConfigured ? "info" : "warning"} title="सेटअप अधूरा है (Setup incomplete)">
             {!serverConfig.aiConfigured && <p>AI: set AI_API_KEY and AI_MODEL on the server.</p>}
-            {!serverConfig.searchConfigured && <p>Source search: set TAVILY_API_KEY or BRAVE_API_KEY on the server.</p>}
+            {!serverConfig.searchConfigured && (
+              <p>
+                Online source search: set TAVILY_API_KEY or BRAVE_API_KEY for older livehindustan.com articles (the
+                recent-news sitemap works without it).
+              </p>
+            )}
           </Alert>
         </div>
       )}
 
-      {needsPasscode ? (
-        <Card>
-          <StepTitle hint="यह ऐप पासकोड से सुरक्षित है। एक बार डालने पर याद रहेगा।">पासकोड डालें</StepTitle>
-          <form
-            className="flex flex-col gap-3 sm:flex-row"
-            onSubmit={(event) => {
-              event.preventDefault();
-              savePasscode();
-            }}
-          >
-            <input
-              type="password"
-              value={passcodeInput}
-              onChange={(event) => setPasscodeInput(event.target.value)}
-              autoComplete="current-password"
-              aria-label="पासकोड"
-              className="min-h-12 flex-1 rounded-xl border-2 border-stone-300 px-3 focus:border-orange-600 focus:outline-none"
-            />
-            <Button type="submit" disabled={!passcodeInput.trim()}>
-              आगे बढ़ें
-            </Button>
-          </form>
-        </Card>
-      ) : story.step === 1 ? (
-        <StepEnter
-          mode={story.inputMode}
-          onModeChange={(inputMode) => {
-            update({ inputMode });
-            setTranscribeProblem(null);
-          }}
-          note={story.note}
-          onNoteChange={(note) => update({ note })}
-          onNext={() => update({ step: 2, unclear: [] })}
-          photo={photo}
-          onPhoto={choosePhoto}
-          transcribing={transcribing}
-          transcribeProblem={transcribeProblem}
-          onTranscribe={transcribe}
-        />
-      ) : story.step === 2 ? (
-        <StepCheck
-          note={story.note}
-          onNoteChange={(note) => update({ note })}
-          photo={story.inputMode === "photo" ? photo : null}
-          unclear={story.unclear}
-          onBack={() => update({ step: 1 })}
-          onConfirm={confirmNote}
-        />
-      ) : story.step === 3 ? (
-        <StepPrepare
-          confirmedNote={story.confirmedNote}
-          draft={story.draft}
-          onDraftChange={(draft) => update({ draft })}
-          flags={story.flags}
-          status={draftStatus}
-          previousDraft={story.previousDraft}
-          onRestorePrevious={() => update({ draft: story.previousDraft ?? story.draft, previousDraft: story.draft })}
-          onRegenerate={() => void runRewrite(story.confirmedNote)}
-          onUseNoteAsDraft={() => {
-            update({ draft: story.confirmedNote, flags: [] });
-            setDraftStatus({ state: "ready" });
-          }}
-          onOpenTone={() => setToneOpen(true)}
-          factCheck={
-            story.draft.trim() && draftStatus.state !== "loading" ? (
-              <FactCheck
-                check={story.draftCheck}
-                currentKey={draftKey(story.confirmedNote, story.draft)}
-                onRun={() => void runCheck(story.draft, story.confirmedNote, null)}
-                onApplySuggestion={(draft) => {
-                  update({ draft });
-                  void runCheck(draft, story.confirmedNote, null);
-                }}
-              />
-            ) : null
-          }
-          searchLabel={searchLabel(story.search)}
-          onBack={() => update({ step: 2 })}
-          onNext={() => update({ step: 4 })}
-        />
-      ) : story.step === 4 ? (
-        <StepSource
-          search={story.search}
-          onRetrySearch={() => void runSearch(story.confirmedNote)}
-          source={story.source}
-          onSelectWeb={(candidate: SourceCandidate) =>
-            update({
-              source: { kind: "web", url: candidate.url, title: candidate.title, publishedAt: candidate.publishedAt },
-            })
-          }
-          onSelectPrint={(clipping) => update({ source: { kind: "print", details: story.printDetails, clipping } })}
-          onRemoveSource={() => update({ source: null })}
-          printDetails={story.printDetails}
-          onPrintDetailsChange={(printDetails) => update({ printDetails })}
-          printMode={story.printMode}
-          onPrintModeChange={(printMode) => update({ printMode })}
-          onBack={() => update({ step: 3 })}
-          onNext={goToReview}
-        />
-      ) : (
-        <StepReview
-          draft={story.draft}
-          onDraftChange={(draft) => update({ draft })}
-          source={story.source}
-          onChangeSource={() => update({ step: 4 })}
-          onRemoveSource={() => {
-            update({ source: null });
-            ensureFinalCheck(story.draft, null);
-          }}
-          factCheck={
-            <FactCheck
-              check={finalCheck}
-              currentKey={finalKey}
-              onRun={() => void runCheck(story.draft, story.confirmedNote, story.source)}
-              onApplySuggestion={(draft) => {
-                update({ draft });
-                void runCheck(draft, story.confirmedNote, story.source);
-              }}
-            />
-          }
-          checkKey={finalKey}
-          verdict={isCurrent(finalCheck, finalKey) ? finalCheck.result.verdict : null}
-          checkSettled={
-            (finalCheck.status === "done" || finalCheck.status === "error") && finalCheck.key === finalKey
-          }
-          onBack={() => update({ step: 4 })}
-          onStartOver={startOver}
-        />
-      )}
+      {page}
 
-      {toneOpen && (
-        <ToneSettings
+      {settingsOpen && (
+        <Settings
           tone={tone}
-          onClose={() => setToneOpen(false)}
-          onSave={(value) => {
-            const next = value.trim() || DEFAULT_TONE;
-            localStorage.setItem(TONE_KEY, next);
-            setTone(next);
-            setToneOpen(false);
+          city={defaultCity}
+          onClose={() => setSettingsOpen(false)}
+          onSave={({ tone: nextTone, city }) => {
+            const value = nextTone.trim() || DEFAULT_TONE;
+            localStorage.setItem(TONE_KEY, value);
+            setTone(value);
+            if (isKnownEdition(city)) {
+              localStorage.setItem(CITY_KEY, city);
+              setDefaultCity(city);
+              if (story.match.status === "idle") update({ city });
+            }
+            setSettingsOpen(false);
           }}
         />
       )}

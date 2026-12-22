@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "अख़बार से X पोस्ट",
-  description: "Turn a note about a Dainik Jagran story into a sourced post for X.",
+  title: "हिंदुस्तान से X पोस्ट",
+  description: "Turn a note about a Hindustan newspaper story into a fact-checked, sourced post for X.",
 };
 
 export const viewport: Viewport = {

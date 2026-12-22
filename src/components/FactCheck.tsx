@@ -10,9 +10,8 @@ export type CheckState =
   | { status: "error"; key: string; message: string };
 
 const AGAINST: Record<VerifyResult["against"], string> = {
-  note: "आपके नोट",
-  article: "दैनिक जागरण के लेख",
-  clipping: "अख़बार की क्लिपिंग",
+  newspaper: "अख़बार की खबर",
+  "newspaper+online": "अख़बार और लाइव हिंदुस्तान के लेख",
 };
 
 const CLAIM: Record<ClaimStatus, { icon: string; label: string; className: string }> = {

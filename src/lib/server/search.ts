@@ -19,7 +19,7 @@ async function searchTavily(apiKey: string, query: string): Promise<SearchHit[]>
       query,
       search_depth: "basic",
       max_results: 10,
-      include_domains: ["jagran.com"],
+      include_domains: ["livehindustan.com"],
     }),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
@@ -31,7 +31,7 @@ async function searchTavily(apiKey: string, query: string): Promise<SearchHit[]>
 }
 
 async function searchBrave(apiKey: string, query: string): Promise<SearchHit[]> {
-  const params = new URLSearchParams({ q: `site:jagran.com ${query}`, count: "10" });
+  const params = new URLSearchParams({ q: `site:livehindustan.com ${query}`, count: "10" });
   const response = await fetch(`https://api.search.brave.com/res/v1/web/search?${params}`, {
     headers: { Accept: "application/json", "X-Subscription-Token": apiKey },
     signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -45,8 +45,8 @@ async function searchBrave(apiKey: string, query: string): Promise<SearchHit[]> 
   );
 }
 
-/** Searches jagran.com through the configured search API (never through Jagran's own search pages). */
-export async function searchJagran(config: SearchConfig | null, query: string): Promise<SearchHit[]> {
+/** Searches livehindustan.com through the configured search API (never through the site's own search pages). */
+export async function searchLiveHindustan(config: SearchConfig | null, query: string): Promise<SearchHit[]> {
   if (!config) throw new SearchUnavailableError("No search API key is configured.");
   try {
     return config.provider === "brave"

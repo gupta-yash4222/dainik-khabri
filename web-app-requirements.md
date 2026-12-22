@@ -1,71 +1,67 @@
-# Dainik Jagran to X: web app requirements
+# Hindustan to X: web app requirements
 
 ## Goal
 
-Help my mother turn her own notes about a story she read in the Hindi edition of Dainik Jagran into a polished X post with a source readers can check. She should be able to do this on her phone without switching between writing, search and photo-editing apps.
+Help my mother turn her own notes about a story she read in the Hindi newspaper **Hindustan** into a fact-checked X post with a source readers can check. She should be able to do this on her phone without switching between writing, search and photo-editing apps.
 
 This is a build brief for Claude Opus 5.5. It does not require a particular model or service at runtime.
 
 ## User flow
 
-1. **Enter a story.** Type a note or photograph a handwritten note.
-2. **Check the text.** Correct any transcription errors and confirm the story.
-3. **Prepare the post.** Proofread and rewrite the note using the supplied tone instructions. Search Dainik Jagran for the story using the confirmed note.
-4. **Attach a source.** Confirm the matching article or, if there is no match, scan the relevant part of the printed newspaper.
-5. **Review and copy.** Edit the final post, check its source and copy it for X.
+1. **Write the story.** Type a note or photograph a handwritten note. The app shows how it understood the story, and she confirms it.
+2. **Photograph the newspaper article.** The app finds the same article in the Hindustan e-paper ([epaper.livehindustan.com](https://epaper.livehindustan.com/)).
+3. **Find the online source.** The app finds the same story on [livehindustan.com](https://www.livehindustan.com/), preferring the newest article. If articles tie, she chooses.
+4. **Check and post.** The app fact-checks and proofreads her post, offers an optional better version, and she copies the post for X.
 
 ## Functional requirements
 
-### 1. Story input and handwriting recognition
+### 1. Write and confirm the story
 
 - Offer two clear choices: **Type a note** and **Photograph a handwritten note**. Support Hindi in Devanagari, including English names and numbers within Hindi text.
-- For photos, allow the phone camera or an existing image. Show a preview with a retake or replace option.
-- Extract the handwriting as editable text and show it alongside the photo. Let her correct names, dates, places and figures before continuing.
-- If the handwriting is unreadable, explain what went wrong and offer a retake or manual entry. Never invent missing words.
-- Both input methods must lead to the same editable note. A handwritten note is **not** the newspaper source.
+- For photos, extract the handwriting as editable text. Mark unreadable words instead of guessing. A handwritten note is **not** the newspaper source.
+- Show back how the AI understood the note: a one-line summary, the key facts (who, what, where, when, numbers) and questions about anything unclear. The facts must come only from her note.
+- She confirms the interpretation or edits the note and asks again. Nothing proceeds until she confirms.
 
-### 2. Proofreading and tone
+### 2. Find the article in the e-paper
 
-- Accept reusable tone instructions as context, separate from the story. She should not need to enter the instructions for every post.
-- Correct spelling, grammar and punctuation, then produce a concise draft in the supplied voice. Preserve her perspective and the distinction between reported facts and her opinion.
-- Do not add claims, quotes or details, change figures or turn uncertainty into fact. Flag unclear details for review.
-- Keep the confirmed note available for comparison. Let her edit the draft or request a new version without losing the original.
+- Ask for a photo of the **printed article**. Default the edition to Delhi; she can change the edition (and the default in settings) and the issue date.
+- Load that edition from the e-paper as described in `epaper/EPAPER_IMAGE_URLS.md`:
+  - Validate that the returned edition and issue date match the request. The site silently serves its latest issue for unavailable dates; treat that as "not available".
+  - Check the page count and duplicate pages.
+  - Use only story IDs and image URLs from the e-paper's own data. Never guess or construct URLs.
+  - Report access checks or errors as "e-paper unavailable", not as "not found".
+- Read the headline and text from her photo, then match them against every story in the edition. Show the best matches with the e-paper's cropped article image, headline, page and a strong/possible label. She confirms one.
+- If the story isn't found, offer: a different date or edition, a retake, or **use her own photo as the clipping** (crop, straighten, adjust; captioned "Hindustan (print), <edition>, <date>, page <n>").
 
-### 3. Find the Dainik Jagran article
+### 3. Find the livehindustan.com source
 
-- Search [Dainik Jagran](https://www.jagran.com/) using distinctive details from the confirmed note, not wording introduced by the rewrite. Use Hindi keywords, names, location and date when available.
-- Check that each candidate URL opens an individual article and that the reported event matches the note. A similar headline alone is insufficient. Never generate a URL from a guessed headline.
-- Show the headline, publication date when available, link and a short explanation of the match. If several stories are plausible, let her open and choose one or select **None of these**.
-- If important details conflict, show the discrepancy for review rather than silently changing the draft or attaching the article.
-- Attach the selected URL to the post as `Source: Dainik Jagran — <article URL>`. Allow her to change or remove it before copying.
-- Distinguish **No matching article found** from **Search unavailable**. On a search error, preserve the draft and offer retry or the print-source option.
+- Search livehindustan.com for the confirmed printed story using its own headline and text, not her note. Use the site's news sitemap (latest few days) and a web search API restricted to livehindustan.com.
+- Open each candidate to confirm it is a single article (canonical URL, `NewsArticle` data). Exclude sections disallowed by `robots.txt`. Never generate a URL.
+- Ask the AI whether each article reports the **same** story as the printed article. Drop different stories; show related ones only as unconfirmed.
+- Among same-story articles, pick the **latest** published one automatically. If the latest ones were published in the same minute (or have no date), **ask her to choose**.
+- If no article is found, use the e-paper crop (or her clipping) as the source: `Source: Hindustan (print), Delhi, 22 Dec 2026, page 3 (photo attached)`.
 
-### 4. Print-source fallback
+### 4. Fact-check, proofread and post
 
-- When no match is found or she rejects the suggestions, prompt her to photograph the **printed newspaper article**, not her notes.
-- Allow camera capture or upload. Let her crop to the relevant clipping, straighten it and adjust readability. Show the result before she accepts it, with options to recrop or retake.
-- Let her enter the edition, date and page number if known. Label the clipping as *Dainik Jagran, print edition* and include only the details she supplies.
-- Present the approved clipping with the draft as its source. Do not substitute a homepage link or invent a digital article URL.
-
-### 5. Final review and handoff to X
-
-- Preview the editable post with its selected source. Make it clear if no source has been confirmed yet.
-- For a web source, **Copy post** includes the article URL. For a print source, copy the text and print citation, provide **Download clipping**, and explain that the image must be attached separately on X.
-- Keep publishing manual. Do not post automatically or require an X login for this first version.
+- **Proofread only**: correct spelling, grammar and punctuation without changing facts, wording style or length. List each change. If the AI rewrites instead, keep her text.
+- **Fact-check** the post claim by claim against the printed article (text and image) and, if chosen, the online article. Numbers are also checked without AI. The verdict is decided in code; any change to the post or source requires a new check.
+- **Suggestions**: optionally offer a better post in the saved tone, using only facts from the printed article. She chooses whether to use it; it is fact-checked like any other text.
+- Show the X preview with `Source: Hindustan — <URL>` or the print citation and a 280-character count. Copying is blocked until the check passes or she confirms she has checked the facts herself. For print sources, offer **Download clipping**.
+- Keep publishing manual. Do not post automatically or require an X login.
 
 ## Usability and defaults
 
-- Use a mobile-first layout, readable Hindi text, large controls and one clear next action per step.
-- Keep entered text and draft edits intact when moving between steps or retrying a failed operation.
-- Default to Hindi output unless the supplied context requests another language. If no tone is supplied, use clear, neutral Hindi. The final tone instructions will be provided separately.
+- Mobile-first layout, readable Hindi, large controls and one clear next action per page.
+- Keep entered text and choices when moving between pages, retrying or reloading.
+- Default edition: Delhi. Default tone: clear, neutral Hindi (editable in settings).
 
 ## Acceptance scenarios
 
 | Scenario | Expected result |
 |---|---|
-| She types a Hindi note and confirms an online match. | No photo is required. The copied draft includes the selected article URL. |
-| Handwriting recognition misreads a place name. | She corrects it once. Both the rewrite and the search use the corrected name. |
-| Two articles describe similar incidents in different cities. | She can inspect the candidates and reject either or both. No source is silently attached. |
-| No article matches. | The app requests a newspaper photo, previews the crop and provides a downloadable clipping with a print citation. |
-| Search times out after she edits the draft. | Her edits remain available. She can retry or use the print source. |
-| She changes the tone and regenerates the draft. | The wording changes, but the confirmed facts, original note and selected source are preserved. |
+| She types a note and photographs today's article. | The e-paper story is found as a strong match; the newest same-story livehindustan.com article is picked; the post passes the fact-check and copies with its URL. |
+| The photo is of an article from another day's paper. | No "strong" match is claimed; she can change the date or use her own photo as the clipping. |
+| Two same-story articles were published in the same minute. | Nothing is picked automatically; she must choose one. |
+| No online article exists. | The print crop becomes the source, with a print citation and a downloadable captioned clipping. |
+| She changes a number in the post. | The previous check no longer applies; copy is blocked until the new check passes or she confirms. |
+| The e-paper is down or the date is not yet published. | The app says so (not "not found") and offers retry, another date or her own photo. |

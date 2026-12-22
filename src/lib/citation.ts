@@ -1,6 +1,7 @@
-import type { PrintDetails, SelectedSource } from "./types";
+import { editionName } from "./editions";
+import type { NewspaperStory, SelectedSource } from "./types";
 
-export const PRINT_LABEL = "Dainik Jagran, print edition";
+export const PAPER = "Hindustan";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -12,23 +13,21 @@ export function formatPrintDate(value: string): string {
   return month ? `${Number(match[3])} ${month} ${match[1]}` : value.trim();
 }
 
-/** Print citation containing only the details she supplied. */
-export function printLabel(details: PrintDetails): string {
-  const parts = [PRINT_LABEL];
-  if (details.edition.trim()) parts.push(details.edition.trim());
-  if (details.date.trim()) parts.push(formatPrintDate(details.date));
-  if (details.page.trim()) parts.push(`page ${details.page.trim()}`);
+/** "Hindustan (print), Delhi, 22 Dec 2026, page 3" */
+export function printLabel(story: Pick<NewspaperStory, "city" | "date" | "page">): string {
+  const parts = [`${PAPER} (print)`, editionName(story.city, "en"), formatPrintDate(story.date)];
+  if (story.page) parts.push(`page ${story.page}`);
   return parts.join(", ");
 }
 
 export function sourceLine(source: SelectedSource | null): string | null {
   if (!source) return null;
-  if (source.kind === "web") return `Source: Dainik Jagran — ${source.url}`;
-  return `Source: ${printLabel(source.details)}`;
+  if (source.kind === "web") return `Source: ${PAPER} — ${source.url}`;
+  return `Source: ${printLabel(source.story)} (photo attached)`;
 }
 
-export function composePost(draft: string, source: SelectedSource | null): string {
+export function composePost(text: string, source: SelectedSource | null): string {
   const line = sourceLine(source);
-  const text = draft.trim();
-  return line ? `${text}\n\n${line}` : text;
+  const body = text.trim();
+  return line ? `${body}\n\n${line}` : body;
 }

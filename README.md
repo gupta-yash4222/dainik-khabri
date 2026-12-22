@@ -1,16 +1,15 @@
 # Dainik Khabari
 
-A small, mobile-first web app that helps a Dainik Jagran reader turn an interesting story into a ready-to-post message for X, with its source attached.
+A small, mobile-first web app that helps a reader of the Hindi newspaper **Hindustan** turn an interesting story into a fact-checked, ready-to-post message for X, with its source attached.
 
 Requirements are in [`web-app-requirements.md`](web-app-requirements.md).
 
 ## What it does
 
-1. **Enter**: type a note in Hindi or take a photo of a handwritten note.
-2. **Check**: AI reads the handwriting. She corrects it side-by-side with the photo, and unclear words are marked `[अस्पष्ट]`.
-3. **Prepare**: AI proofreads and rewrites the note in the saved tone without adding facts. A separate fact-check then compares the draft with her note claim by claim, flags anything added or changed, and offers a corrected version.
-4. **Source**: the app searches jagran.com, opens each result to verify it is a real article, and asks the AI whether it is the same story. The comparison uses the start of each article's text, not just the headline. She picks one or chooses "None of these". If no article is found, she photographs the newspaper, then crops, straightens and brightens the clipping and adds edition/date/page.
-5. **Review**: the final post is fact-checked again against the full text of the chosen article (or the clipping photo). Copying is blocked until every fact is confirmed, or until she ticks that she has read the source herself. Any edit to the post or source requires a new check. The app shows the final post with a `Source: Dainik Jagran — <link>` line and a live X character count. She copies it and downloads the clipping, then posts manually on X. The app never logs in to or posts on X.
+1. **खबर (write)**: she types a note in Hindi or photographs a handwritten note. The AI shows how it understood the story (summary, key facts, unclear points), and she confirms it.
+2. **अख़बार (newspaper)**: she photographs the printed article. The AI reads the photo while the server loads the chosen edition (default Delhi) and date from the Hindustan e-paper, then matches the photo against every story in it. She confirms the right story, shown with the e-paper's own cropped image. If it isn't there, she can try another date or edition, or crop her own photo into a captioned clipping.
+3. **स्रोत (source)**: the app looks for the same story on livehindustan.com, opens each candidate to confirm it is a real article, and asks the AI whether it reports the same story as the printed one. The newest same-story article is picked automatically; if the newest ones tie, she chooses. With no match, the printed clipping is the source.
+4. **जांच (check)**: the AI fixes only spelling, grammar and punctuation (each change is listed) and may suggest a better version in the saved tone. The post is fact-checked against the printed article and the online one. The X preview shows the source line and a 280-character count. Copying is blocked until the check passes or she confirms she checked it herself; print sources get a downloadable captioned clipping. The app never logs in to or posts on X.
 
 Work in progress is saved in the browser (localStorage), so a refresh does not lose it.
 
@@ -18,28 +17,34 @@ Work in progress is saved in the browser (localStorage), so a refresh does not l
 
 - **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind 4**: one project for the UI and the server API, which keeps API keys off the phone.
 - **Any OpenAI-compatible AI provider** via the `openai` SDK (`chat.completions`): Gemini, GitHub Models, Groq, OpenRouter, OpenAI, etc. Switch providers with env vars only.
-- **Two article sources, searched in parallel.** Jagran's `robots.txt` disallows its own `/search/` pages, so the app does not use them.
-  - **Jagran's news sitemap** (`all-news-sitemap.xml`, advertised in `robots.txt`): a free list of the latest ~2,500 articles (about two days) with Hindi headlines and English keywords. The server matches the note against it locally, so this catches stories from today's paper that web search hasn't indexed yet. It is cached for 10 minutes.
-  - **Tavily or Brave Search API**, restricted to `jagran.com`, for older stories.
-  - The app opens each candidate article page to confirm it is a real article, reads its `NewsArticle` metadata, and the AI then judges whether it is the same story.
+- **Hindustan e-paper** (`epaper.livehindustan.com`), read as described in `../epaper/EPAPER_IMAGE_URLS.md`: the edition page's `__NEXT_DATA__` gives the page list, and each page's story regions and story details come from the e-paper's JSON. The server validates the edition and date (the site silently serves its latest issue for unavailable dates), the page count and every ID and image URL, and never guesses URLs. An edition (~200 stories) loads in about a second and is cached for 6 hours. E-paper images are shown through `/api/epaper-image`, which fetches only e-paper article images.
+- **livehindustan.com sources, searched in parallel**:
+  - the site's **news sitemap** (latest few days, cached 10 minutes), matched locally against the printed story;
+  - **Tavily or Brave Search API**, restricted to `livehindustan.com`, for older stories.
+  - Sections disallowed by `robots.txt` (`/news/`, `/s/`, `/web-stories`, …) are never used.
 - `react-easy-crop` for the clipping editor, `twitter-text` for X-accurate character counting, and `zod` for validating requests and AI replies.
 
 ```
-src/app/api/transcribe     photo → text (vision model)
-src/app/api/rewrite        note + tone → draft + flags
-src/app/api/find-source    note → verified jagran.com candidates (or none / unavailable)
-src/app/api/verify         post + note / article URL / clipping → claim-by-claim fact check
+src/app/api/transcribe     handwritten note photo → text (vision model)
+src/app/api/interpret      note → summary, key facts, unclear points
+src/app/api/match-story    article photo + edition + date → matching e-paper stories
+src/app/api/find-online    printed story → verified livehindustan.com articles, latest pick or tie
+src/app/api/proofread      post + printed story → grammar-only correction + optional better version
+src/app/api/verify         post + printed story (+ online URL) → claim-by-claim fact check
+src/app/api/epaper-image   e-paper article image proxy
 src/app/api/config         what is configured (no secrets)
-src/lib/server/*           AI client, prompts, search, Jagran URL rules + metadata parsing
-src/components/*           the five steps, clipping editor, tone settings
+src/lib/server/*           AI client, prompts, e-paper + livehindustan parsing, search
+src/lib/story-match.ts     photo ↔ e-paper story matching (calibrated on a live edition)
+src/components/*           the four steps, clipping editor, settings
 ```
 
 ## How fact-checking works
 
-- The **AI writer and the AI checker are separate calls**. The checker runs at temperature 0, sees only the post and the reference, and is told to use no outside knowledge. Set `AI_VERIFY_MODEL` to use a stronger model for checking.
-- The checker splits the post into claims and marks each one as supported, contradicted, missing from the reference, or her own opinion. Dropping an attribution ("मेयर ने कहा") counts as contradicted. Against her note, any opinion she didn't express counts as missing.
-- **The app decides the verdict in code, not the AI.** The post passes only if it has factual claims and every one is supported. It also needs a non-AI check to confirm that every number in the post appears in the reference (as digits, Devanagari digits or common Hindi number words).
-- For a web source, the server reopens the jagran.com page and checks against its full article text (`articleBody`), not the search snippet.
+- The **writer and the checker are separate AI calls**. The checker runs at temperature 0, sees only the post and the references, and is told to use no outside knowledge. Set `AI_VERIFY_MODEL` to use a stronger model for checking.
+- The references are re-fetched by the server, never taken from the browser: the e-paper story text and its cropped image (re-read by e-paper ID), plus the full `articleBody` of the chosen livehindustan.com article. For her own photo clipping, the clipping image and the text read from it are used.
+- The checker splits the post into claims and marks each as supported, contradicted, missing or her opinion. Dropping an attribution ("मेयर ने कहा") counts as contradicted.
+- **The app decides the verdict in code, not the AI.** The post passes only if it has factual claims and every one is supported. A non-AI check also confirms that every number in the post appears in the reference (digits, Devanagari digits or common Hindi number words).
+- Proofreading is kept only if it looks like proofreading: if the "corrected" text is much shorter or longer, her own text is kept.
 - AI checks can still be wrong in either direction, so the app always shows the claim list and lets her open the source.
 
 ## Run locally
@@ -48,7 +53,7 @@ Requires Node 20.9+.
 
 ```bash
 npm install
-cp .env.example .env.local   # then fill in AI_API_KEY and TAVILY_API_KEY
+cp .env.example .env.local   # then fill in AI_API_KEY (and optionally TAVILY_API_KEY)
 npm run dev                  # http://localhost:3000
 ```
 
@@ -85,14 +90,14 @@ See [`.env.example`](.env.example). Summary:
 
 | Variable | Purpose |
 | --- | --- |
-| `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | OpenAI-compatible endpoint for rewriting and source checks |
-| `AI_VISION_MODEL` | Image-capable model for reading handwriting (defaults to `AI_MODEL`) |
-| `AI_VERIFY_MODEL` | Optional model for fact-checking (defaults to `AI_MODEL`, or `AI_VISION_MODEL` for clippings); must support images if clippings are used |
+| `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | OpenAI-compatible endpoint for interpreting, proofreading and source checks |
+| `AI_VISION_MODEL` | Image-capable model for reading handwriting and newspaper photos (defaults to `AI_MODEL`) |
+| `AI_VERIFY_MODEL` | Optional model for fact-checking (defaults to `AI_VISION_MODEL`); must support images, because the printed article image is checked too |
 | `AI_JSON_MODE` | `off` if the provider rejects JSON mode |
-| `SEARCH_PROVIDER`, `TAVILY_API_KEY` / `BRAVE_API_KEY` | Jagran source search |
+| `SEARCH_PROVIDER`, `TAVILY_API_KEY` / `BRAVE_API_KEY` | livehindustan.com source search (optional) |
 | `APP_PASSCODE` | Optional shared passcode. Set it on any public deployment |
 
-Missing keys show a setup message. Without a search key, the source step can still find stories from the last ~2 days via the sitemap. "No matching article" is shown only when both the sitemap and web search worked; otherwise the app reports "search unavailable" and offers the newspaper-photo fallback.
+The default edition (Delhi) and the tone are set in the app's ⚙️ settings. Missing keys show a setup message. Without a search key, the source step still finds stories from the last few days via the livehindustan.com sitemap. "No matching article" is shown only when both the sitemap and web search worked; otherwise the app reports "search unavailable" and falls back to the printed clipping.
 
 ## Hosting
 

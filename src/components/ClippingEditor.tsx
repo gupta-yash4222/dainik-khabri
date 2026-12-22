@@ -2,9 +2,7 @@
 
 import { useState } from "react";
 import Cropper, { type Area } from "react-easy-crop";
-import { printLabel } from "@/lib/citation";
 import { photoToDataUrl, renderClipping } from "@/lib/client/image";
-import type { PrintDetails } from "@/lib/types";
 import { Alert, Button, PhotoPicker, Spinner } from "./ui";
 
 const ASPECTS = [
@@ -45,16 +43,19 @@ function Slider({
   );
 }
 
+/** Lets her crop, straighten and clean up her own newspaper photo into a clipping with a citation strip. */
 export function ClippingEditor({
-  details,
-  onDetailsChange,
+  initialPhoto,
+  caption,
   onAccept,
+  onCancel,
 }: {
-  details: PrintDetails;
-  onDetailsChange: (details: PrintDetails) => void;
+  initialPhoto: string | null;
+  caption: string;
   onAccept: (clipping: string) => void;
+  onCancel: () => void;
 }) {
-  const [photo, setPhoto] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<string | null>(initialPhoto);
   const [crop, setCrop] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
   const [turns, setTurns] = useState(0);
@@ -89,47 +90,13 @@ export function ClippingEditor({
     setBusy(true);
     setError(null);
     try {
-      setPreview(await renderClipping(photo, area, rotation, { brightness, contrast, grayscale }, printLabel(details)));
+      setPreview(await renderClipping(photo, area, rotation, { brightness, contrast, grayscale }, caption));
     } catch {
-      setError("क्लिपिंग नहीं बन सकी। फिर कोशिश करें।");
+      setError("कटिंग नहीं बन सकी। फिर कोशिश करें।");
     } finally {
       setBusy(false);
     }
   }
-
-  const detailFields = (
-    <fieldset className="grid gap-3 sm:grid-cols-3">
-      <legend className="mb-2 font-semibold">अख़बार की जानकारी (जो पता हो वही भरें)</legend>
-      <label className="block">
-        <span className="text-sm">संस्करण / शहर</span>
-        <input
-          value={details.edition}
-          onChange={(event) => onDetailsChange({ ...details, edition: event.target.value })}
-          placeholder="जैसे: Lucknow"
-          className="mt-1 w-full rounded-xl border-2 border-stone-300 p-2.5 focus:border-orange-600 focus:outline-none"
-        />
-      </label>
-      <label className="block">
-        <span className="text-sm">तारीख</span>
-        <input
-          type="date"
-          value={details.date}
-          onChange={(event) => onDetailsChange({ ...details, date: event.target.value })}
-          className="mt-1 w-full rounded-xl border-2 border-stone-300 p-2.5 focus:border-orange-600 focus:outline-none"
-        />
-      </label>
-      <label className="block">
-        <span className="text-sm">पृष्ठ संख्या</span>
-        <input
-          inputMode="numeric"
-          value={details.page}
-          onChange={(event) => onDetailsChange({ ...details, page: event.target.value })}
-          placeholder="जैसे: 5"
-          className="mt-1 w-full rounded-xl border-2 border-stone-300 p-2.5 focus:border-orange-600 focus:outline-none"
-        />
-      </label>
-    </fieldset>
-  );
 
   if (!photo) {
     return (
@@ -149,12 +116,12 @@ export function ClippingEditor({
   if (preview) {
     return (
       <div className="space-y-4">
-        <p className="font-semibold">क्लिपिंग ऐसी दिखेगी:</p>
+        <p className="font-semibold">कटिंग ऐसी दिखेगी:</p>
         {/* eslint-disable-next-line @next/next/no-img-element -- local data URL preview */}
-        <img src={preview} alt="तैयार क्लिपिंग" className="max-h-[65vh] w-full rounded-xl object-contain ring-1 ring-stone-300" />
+        <img src={preview} alt="तैयार कटिंग" className="max-h-[65vh] w-full rounded-xl object-contain ring-1 ring-stone-300" />
         <p className="text-sm text-stone-600">खबर साफ़ पढ़ी जा रही है? नहीं तो फिर से काटें या दूसरी फ़ोटो लें।</p>
         <div className="grid gap-2 sm:grid-cols-3">
-          <Button onClick={() => onAccept(preview)}>✅ यही स्रोत लगाएं</Button>
+          <Button onClick={() => onAccept(preview)}>✅ यही कटिंग लगाएं</Button>
           <Button variant="secondary" onClick={() => setPreview(null)}>
             ✂️ फिर से काटें
           </Button>
@@ -217,19 +184,22 @@ export function ClippingEditor({
         </label>
       </div>
 
-      {detailFields}
+      <p className="text-sm text-stone-600">नीचे लिखा जाएगा: {caption}</p>
 
       {error && <Alert tone="error">{error}</Alert>}
       {busy ? (
-        <Spinner label="क्लिपिंग बन रही है…" />
+        <Spinner label="कटिंग बन रही है…" />
       ) : (
         <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
           <Button disabled={!area} onClick={makePreview}>
-            क्लिपिंग तैयार करें →
+            कटिंग तैयार करें →
           </Button>
           <PhotoPicker label="📷 दूसरी फ़ोटो" camera onFile={choosePhoto} />
         </div>
       )}
+      <Button variant="link" onClick={onCancel}>
+        रद्द करें
+      </Button>
     </div>
   );
 }

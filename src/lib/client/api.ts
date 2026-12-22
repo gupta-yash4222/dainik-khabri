@@ -41,10 +41,16 @@ const MESSAGES: Record<ClientErrorCode, string> = {
   ai_rate_limited: "AI सेवा की सीमा पूरी हो गई है। थोड़ी देर बाद फिर कोशिश करें।",
   ai_error: "AI से जवाब नहीं मिल सका। फिर कोशिश करें।",
   search_unavailable: "अभी खोज नहीं हो पा रही है।",
-  source_unavailable: "दैनिक जागरण का लेख अभी खुल नहीं पा रहा। थोड़ी देर बाद फिर जांचें।",
+  source_unavailable: "लाइव हिंदुस्तान का लेख अभी खुल नहीं पा रहा। थोड़ी देर बाद फिर जांचें।",
+  epaper_unavailable: "हिंदुस्तान ई-पेपर अभी खुल नहीं पा रहा। थोड़ी देर बाद फिर कोशिश करें।",
 };
 
 export function friendlyMessage(error: unknown): string {
   if (error instanceof RequestError) return MESSAGES[error.code];
   return MESSAGES.ai_error;
+}
+
+/** E-paper images are shown through this app's server, which only fetches e-paper article images. */
+export function epaperImageSrc(url: string): string {
+  return url.startsWith("data:") ? url : `/api/epaper-image?${new URLSearchParams({ url })}`;
 }

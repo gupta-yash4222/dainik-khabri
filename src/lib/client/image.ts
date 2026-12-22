@@ -101,9 +101,16 @@ export async function renderClipping(
   applyAdjustments(pixels, adjustments);
   cctx.putImageData(pixels, 0, 0);
 
-  const scale = Math.min(1, 1600 / Math.max(crop.width, crop.height));
-  const width = Math.round(crop.width * scale);
-  const height = Math.round(crop.height * scale);
+  return withCaption(crop, caption);
+}
+
+/** Scales an image to at most 1600 px and adds a strip with the citation underneath. */
+function withCaption(source: HTMLCanvasElement | HTMLImageElement, caption: string): string {
+  const sourceWidth = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+  const sourceHeight = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
+  const scale = Math.min(1, 1600 / Math.max(sourceWidth, sourceHeight));
+  const width = Math.round(sourceWidth * scale);
+  const height = Math.round(sourceHeight * scale);
   const padding = Math.max(12, Math.round(width * 0.025));
   const fontSize = Math.max(14, Math.round(width * 0.035));
   const stripHeight = fontSize + padding * 2;
@@ -114,11 +121,16 @@ export async function renderClipping(
   const octx = context2d(output);
   octx.fillStyle = "#ffffff";
   octx.fillRect(0, 0, output.width, output.height);
-  octx.drawImage(crop, 0, 0, width, height);
+  octx.drawImage(source, 0, 0, width, height);
   octx.fillStyle = "#1c1917";
   octx.fillRect(0, height, width, 2);
   fitFont(octx, caption, width - padding * 2, fontSize);
   octx.textBaseline = "middle";
   octx.fillText(caption, padding, height + stripHeight / 2, width - padding * 2);
   return output.toDataURL("image/jpeg", 0.9);
+}
+
+/** Loads an image from this app's origin (or a data URL) and adds the citation strip. */
+export async function captionImage(src: string, caption: string): Promise<string> {
+  return withCaption(await loadImage(src), caption);
 }

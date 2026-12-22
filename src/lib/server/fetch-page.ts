@@ -1,5 +1,3 @@
-import "server-only";
-
 export const USER_AGENT = "DainikKhabari/0.1 (source check for a personal news digest)";
 
 export async function fetchHtml(url: string): Promise<{ finalUrl: string; html: string } | null> {
