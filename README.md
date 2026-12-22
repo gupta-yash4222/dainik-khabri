@@ -19,8 +19,10 @@ Work in progress is saved in the browser (localStorage), so a refresh does not l
 - **Any OpenAI-compatible AI provider** via the `openai` SDK (`chat.completions`): Gemini, GitHub Models, Groq, OpenRouter, OpenAI, etc. Switch providers with env vars only.
 - **Hindustan e-paper** (`epaper.livehindustan.com`), read as described in `../epaper/EPAPER_IMAGE_URLS.md`: the edition page's `__NEXT_DATA__` gives the page list, and each page's story regions and story details come from the e-paper's JSON. The server validates the edition and date (the site silently serves its latest issue for unavailable dates), the page count and every ID and image URL, and never guesses URLs. An edition (~200 stories) loads in about a second and is cached for 6 hours. E-paper images are shown through `/api/epaper-image`, which fetches only e-paper article images.
 - **livehindustan.com sources, searched in parallel**:
-  - the site's **news sitemap** (latest few days, cached 10 minutes), matched locally against the printed story;
-  - **Tavily or Brave Search API**, restricted to `livehindustan.com`, for older stories.
+  - **Tavily or Brave Search API**, restricted to `livehindustan.com`, with two AI-written queries: the story's key facts in Hindi (names, places, numbers) and an English headline-style query (livehindustan.com URLs are English translations of the Hindi headline). Tavily uses `advanced` depth, 2 credits per query;
+  - the site's **news sitemap** (latest articles only, cached 10 minutes), matched locally against the printed headline.
+
+  The top results of each source are taken in turn (up to 10), opened, and judged by the AI.
   - Sections disallowed by `robots.txt` (`/news/`, `/s/`, `/web-stories`, …) are never used.
 - `react-easy-crop` for the clipping editor, `twitter-text` for X-accurate character counting, and `zod` for validating requests and AI replies.
 
@@ -97,7 +99,7 @@ See [`.env.example`](.env.example). Summary:
 | `SEARCH_PROVIDER`, `TAVILY_API_KEY` / `BRAVE_API_KEY` | livehindustan.com source search (optional) |
 | `APP_PASSCODE` | Optional shared passcode. Set it on any public deployment |
 
-The default edition (Delhi) and the tone are set in the app's ⚙️ settings. Missing keys show a setup message. Without a search key, the source step still finds stories from the last few days via the livehindustan.com sitemap. "No matching article" is shown only when both the sitemap and web search worked; otherwise the app reports "search unavailable" and falls back to the printed clipping.
+The default edition (Delhi) and the tone are set in the app's ⚙️ settings. Missing keys show a setup message. Without a search key, the source step still finds stories from the last few days via the livehindustan.com sitemap. "No matching article" is shown only when every search and the sitemap worked; otherwise the app reports "search unavailable" and falls back to the printed clipping.
 
 ## Hosting
 

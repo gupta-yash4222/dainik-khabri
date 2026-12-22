@@ -106,7 +106,7 @@ export function parseNewsSitemap(xml: string): SitemapEntry[] {
 
 /** Sitemap entries whose headline and keywords best match the given texts. */
 export function rankSitemapEntries(entries: SitemapEntry[], texts: string[], limit: number): SitemapEntry[] {
-  return rankByOverlap(entries, (entry) => `${entry.title} ${entry.keywords}`, texts, { limit, minShared: 2 }).map(
+  return rankByOverlap(entries, (entry) => `${entry.title} ${entry.keywords}`, texts, { limit, minShared: 3 }).map(
     (ranked) => ranked.item,
   );
 }

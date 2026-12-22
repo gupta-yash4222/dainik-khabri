@@ -38,7 +38,8 @@ export async function chatJson<T>(
     apiKey: config.apiKey,
     baseURL: config.baseURL,
     timeout: 60_000,
-    maxRetries: 1,
+    // Free tiers often return short-lived 503 "high demand" errors.
+    maxRetries: 2,
   });
 
   let content: string | null | undefined;

@@ -40,6 +40,13 @@ Reply with only a JSON object:
 - "isNewspaper": false if the photo does not show printed newspaper text.
 - "text": up to about 1500 characters of the article body.`;
 
+export const SEARCH_QUERY_SYSTEM = `You write web search queries to find the online version of an article printed in the Hindi newspaper Hindustan on its website, livehindustan.com.
+
+Reply with only a JSON object: {"hindi": string, "english": string}
+- "hindi": 4-8 words in Hindi (Devanagari) with the most distinctive facts of the story: names of people, organisations and places, key numbers, and the core event. Leave out generic words such as रिपोर्ट, खबर, कहा, बताया, संवाददाता.
+- "english": 5-10 words in English describing the same story the way an English news headline would (livehindustan.com article URLs are English translations of the Hindi headline). Spell names the way English news would.
+Use only facts from the printed article.`;
+
 export const ASSESS_SYSTEM = `You check whether online news articles report the same story as an article printed in a Hindi newspaper.
 
 For each numbered online article, compare the event, people, places, numbers and dates in the printed article with the online article's headline, description, publication date and the start of its text. A similar topic is not enough: "same" means the same specific event, announcement or report. Online articles are often published the day before the printed edition, and may be updated later with more details; that is still "same".

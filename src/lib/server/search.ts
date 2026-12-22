@@ -17,7 +17,8 @@ async function searchTavily(apiKey: string, query: string): Promise<SearchHit[]>
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       query,
-      search_depth: "basic",
+      // "basic" missed most Hindi stories in testing; "advanced" costs 2 credits instead of 1.
+      search_depth: "advanced",
       max_results: 10,
       include_domains: ["livehindustan.com"],
     }),

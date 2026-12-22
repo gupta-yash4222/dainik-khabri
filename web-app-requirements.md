@@ -35,7 +35,7 @@ This is a build brief for Claude Opus 5.5. It does not require a particular mode
 
 ### 3. Find the livehindustan.com source
 
-- Search livehindustan.com for the confirmed printed story using its own headline and text, not her note. Use the site's news sitemap (latest few days) and a web search API restricted to livehindustan.com.
+- Search livehindustan.com for the confirmed printed story using its own headline and text, not her note. Use a web search API restricted to livehindustan.com, with AI-written queries in Hindi (key facts) and English (livehindustan.com URLs are English translations of the headline), plus the site's news sitemap (latest articles only).
 - Open each candidate to confirm it is a single article (canonical URL, `NewsArticle` data). Exclude sections disallowed by `robots.txt`. Never generate a URL.
 - Ask the AI whether each article reports the **same** story as the printed article. Drop different stories; show related ones only as unconfirmed.
 - Among same-story articles, pick the **latest** published one automatically. If the latest ones were published in the same minute (or have no date), **ask her to choose**.
