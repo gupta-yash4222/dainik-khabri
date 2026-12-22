@@ -1,0 +1,13 @@
+# Secrets and local data never go into the image; keys are set on the container app.
+.env*
+!.env.example
+.cache
+certificates
+
+.git
+.github
+.next
+node_modules
+coverage
+*.tsbuildinfo
+infra

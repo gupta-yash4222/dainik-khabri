@@ -9,6 +9,8 @@ const lanAddresses = Object.values(networkInterfaces())
   .map((address) => address!.address);
 
 const nextConfig: NextConfig = {
+  // Self-contained server in .next/standalone, used by the Docker image (see Dockerfile).
+  output: "standalone",
   allowedDevOrigins: [...lanAddresses, "*.local"],
 };
 

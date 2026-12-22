@@ -105,7 +105,8 @@ The default edition (Delhi) and the tone are set in the app's ⚙️ settings. M
 
 GitHub **Pages** is not suitable because it serves static files only. It cannot run the API routes or keep keys secret. Instead, push this repo to GitHub and connect it to one of these hosts:
 
-- **Vercel Hobby (recommended, free)**: import the GitHub repo, add the env vars, and deploy. Each `git push` redeploys automatically. Free tier is for personal, non-commercial use. Request bodies are limited to 4.5 MB, so the app downscales photos before upload.
+- **Azure Container Apps (chosen)**: a Docker image built by GitHub Actions and stored in GitHub Container Registry, with saved editions on an Azure Files share. See [Azure Container Apps](#azure-container-apps).
+- **Vercel Hobby (free)**: import the GitHub repo, add the env vars, and deploy. Each `git push` redeploys automatically. Free tier is for personal, non-commercial use. Request bodies are limited to 4.5 MB, so the app downscales photos before upload.
 - **Netlify** or **Cloudflare Workers** (via OpenNext): also free and Git-connected.
 - **Render** free web service: works, but sleeps when idle, so the first request is slow.
 
@@ -115,5 +116,123 @@ Always set `APP_PASSCODE` on a public URL.
 
 Loaded editions are saved as JSON files on the server, one per edition and date (about 0.5 MB each), never on her phone. Each file expires at 12:00 noon India time on the day after it was loaded and is deleted on the next save. Editions where some stories failed to load are not saved; they are kept in memory for 5 minutes.
 
+- **Azure Container Apps**: saved on the Azure Files share mounted at `/data`, so they survive restarts, updates and scale-to-zero.
 - **Locally, Render or Azure App Service**: saved in `.cache/epaper/` in the project folder (git ignores it), or in `EPAPER_CACHE_DIR`.
 - **Vercel**: only `/tmp` is writable, so files are saved there. `/tmp` is per server instance and is cleared when the instance is recycled, so on Vercel the edition is sometimes loaded again. For a copy that always survives, use a host with a persistent disk.
+
+## Azure Container Apps
+
+The app runs as one container that scales to zero when idle. Files involved:
+
+| File | Purpose |
+| --- | --- |
+| `Dockerfile` | Builds the Next.js standalone server (`node server.js`, port 3000, non-root user). `.dockerignore` keeps `.env*`, `.cache` and certificates out of the image. |
+| `.github/workflows/container.yml` | On every push to `main`: typecheck, lint and tests, then build and push `ghcr.io/<owner>/<repo>:sha-<commit>` and `:latest`. Optionally updates the Azure app. |
+| `infra/main.bicep` | Log Analytics (capped at 0.1 GB/day), a storage account with a 1 GB `epaper` file share, the Container Apps environment and the app (0.5 vCPU, 1 GiB, 0–1 replicas, HTTPS ingress, keys stored as secrets). |
+
+Keys are never in the image or in git. They are stored as Container Apps secrets.
+
+### 1. Push to GitHub and build the image
+
+1. Create an empty repository on your GitHub account, for example `dainik-khabari`. It can be private.
+2. Push this folder:
+
+   ```bash
+   git remote add origin https://github.com/<github-user>/dainik-khabari.git
+   git push -u origin main
+   ```
+
+3. Under the repository's **Actions** tab, wait for the **Container** workflow to finish. The image is then at `ghcr.io/<github-user>/dainik-khabari` (see your profile, **Packages**).
+
+### 2. Let Azure pull the image
+
+Choose one:
+
+- **Public package (simplest)**: open the package, then **Package settings**, **Change visibility**, **Public**. The image contains only the built app and no keys. Anyone could download it.
+- **Private package**: create a **classic** personal access token (GitHub, **Settings**, **Developer settings**; fine-grained tokens don't work with the container registry) with only the `read:packages` scope. Azure uses it to pull. When it expires, update it with step 6.
+
+### 3. Create the Azure resources
+
+Run in a terminal. You need the Azure CLI (`brew install azure-cli`).
+
+```bash
+az login
+az account set --subscription "<subscription name or id>"
+az extension add --name containerapp --upgrade
+az provider register --namespace Microsoft.App --wait
+az provider register --namespace Microsoft.OperationalInsights --wait
+az provider register --namespace Microsoft.Storage --wait
+
+RG=dainik-khabari-rg
+GH_USER=<github-user>
+az group create --name $RG --location centralindia
+
+# Typed without echo, so the keys stay out of the terminal history.
+read -rsp "Gemini API key: " AI_KEY; echo
+read -rsp "Tavily API key: " TAVILY_KEY; echo
+read -rsp "App passcode for her phone: " PASSCODE; echo
+read -rsp "GitHub read:packages token (Enter if the package is public): " GHCR_TOKEN; echo
+
+az deployment group create --resource-group $RG --template-file infra/main.bicep \
+  --parameters image=ghcr.io/$GH_USER/dainik-khabari:latest \
+    aiApiKey="$AI_KEY" tavilyApiKey="$TAVILY_KEY" appPasscode="$PASSCODE" \
+    ghcrUsername="${GHCR_TOKEN:+$GH_USER}" ghcrToken="$GHCR_TOKEN" \
+  --query properties.outputs.url.value --output tsv
+```
+
+The last command prints the app URL, for example `https://dainik-khabari.<random>.centralindia.azurecontainerapps.io`. Open it on her phone, enter the passcode once and add the page to the home screen. Azure provides HTTPS, which the camera needs.
+
+Optional parameters (add as `name=value` after `--parameters`): `aiVerifyModel=gemini-3.5-flash` (stronger fact-checking), `aiModel=…`, `appName=…`, `minReplicas=1` (always warm, see costs).
+
+### 4. Deploy updates automatically (optional)
+
+Without this, each push still builds a new image, but Azure keeps running the old one until step 5. To let GitHub roll the app forward on every push, give the workflow a sign-in to Azure that needs no stored password (OpenID Connect):
+
+```bash
+REPO=$GH_USER/dainik-khabari
+APP_ID=$(az ad app create --display-name dainik-khabari-github --query appId --output tsv)
+az ad sp create --id $APP_ID
+az role assignment create --assignee $APP_ID --role Contributor \
+  --scope $(az group show --name $RG --query id --output tsv)
+az ad app federated-credential create --id $APP_ID --parameters "{
+  \"name\": \"github-main\",
+  \"issuer\": \"https://token.actions.githubusercontent.com\",
+  \"subject\": \"repo:$REPO:ref:refs/heads/main\",
+  \"audiences\": [\"api://AzureADTokenExchange\"]
+}"
+echo "AZURE_CLIENT_ID=$APP_ID"
+az account show --query "{AZURE_TENANT_ID:tenantId, AZURE_SUBSCRIPTION_ID:id}" --output yaml
+```
+
+On GitHub, go to the repository's **Settings**, **Secrets and variables**, **Actions**, **Variables**, and add `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (printed above), `AZURE_RESOURCE_GROUP` = `dainik-khabari-rg` and `AZURE_CONTAINER_APP` = `dainik-khabari`. The role is limited to this resource group.
+
+### 5. Day-to-day commands
+
+```bash
+# Deploy a specific build by hand (tag from the Actions run or the package page)
+az containerapp update -n dainik-khabari -g $RG --image ghcr.io/$GH_USER/dainik-khabari:sha-<commit>
+
+# Live logs
+az containerapp logs show -n dainik-khabari -g $RG --follow
+
+# Change a key or the passcode, then restart
+az containerapp secret set -n dainik-khabari -g $RG --secrets ai-api-key=<new-key>
+az containerapp revision restart -n dainik-khabari -g $RG \
+  --revision $(az containerapp show -n dainik-khabari -g $RG --query properties.latestRevisionName -o tsv)
+```
+
+The secret names are `ai-api-key`, `tavily-api-key`, `app-passcode` and `ghcr-token`. Re-running step 3 is also safe. It keeps the saved editions and resets every setting to the values you pass.
+
+### 6. Costs
+
+Approximate monthly costs, against the subscription's ₹12,500 credit:
+
+| Resource | Cost |
+| --- | --- |
+| Container Apps, scale to zero (default) | ₹0. A few hours of use a month stays inside the free allowance (180,000 vCPU-seconds, 360,000 GiB-seconds, 2 million requests). The first request after about 5 idle minutes takes roughly 10 seconds. |
+| Container Apps, `minReplicas=1` (always warm) | About ₹800–1,000 |
+| Azure Files share (1 GB limit, ~15 MB used) | Under ₹10 |
+| Log Analytics (capped at 0.1 GB/day; first 5 GB a month free) | ₹0 |
+| GitHub Container Registry | ₹0 |
+
+Gemini and Tavily are billed by their own free tiers, not by Azure. To be warned early, add a budget under **Cost Management**, **Budgets** (for example ₹1,000 a month with an alert at 50%). To remove everything: `az group delete --name dainik-khabari-rg`.
