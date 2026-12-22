@@ -191,21 +191,25 @@ Without this, each push still builds a new image, but Azure keeps running the ol
 
 ```bash
 REPO=$GH_USER/dainik-khabri
+# GitHub identifies the repository by name and numeric ID in its sign-in token,
+# e.g. repo:gupta-yash4222@70295771/dainik-khabri@1506987889:ref:refs/heads/main
+SUBJECT=$(curl -s https://api.github.com/repos/$REPO | python3 -c \
+  "import sys,json; r=json.load(sys.stdin); print(f\"repo:{r['owner']['login']}@{r['owner']['id']}/{r['name']}@{r['id']}:ref:refs/heads/main\")")
 APP_ID=$(az ad app create --display-name dainik-khabari-github --query appId --output tsv)
 az ad sp create --id $APP_ID
-az role assignment create --assignee $APP_ID --role Contributor \
+az role assignment create --assignee $APP_ID --role "Container Apps Contributor" \
   --scope $(az group show --name $RG --query id --output tsv)
 az ad app federated-credential create --id $APP_ID --parameters "{
   \"name\": \"github-main\",
   \"issuer\": \"https://token.actions.githubusercontent.com\",
-  \"subject\": \"repo:$REPO:ref:refs/heads/main\",
+  \"subject\": \"$SUBJECT\",
   \"audiences\": [\"api://AzureADTokenExchange\"]
 }"
 echo "AZURE_CLIENT_ID=$APP_ID"
 az account show --query "{AZURE_TENANT_ID:tenantId, AZURE_SUBSCRIPTION_ID:id}" --output yaml
 ```
 
-On GitHub, go to the repository's **Settings**, **Secrets and variables**, **Actions**, **Variables**, and add `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (printed above), `AZURE_RESOURCE_GROUP` = `dainik-khabari-rg` and `AZURE_CONTAINER_APP` = `dainik-khabari`. The role is limited to this resource group.
+On GitHub, go to the repository's **Settings**, **Secrets and variables**, **Actions**, **Variables**, and add `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (printed above), `AZURE_RESOURCE_GROUP` = `dainik-khabari-rg` and `AZURE_CONTAINER_APP` = `dainik-khabari`. The identity can only manage container apps in this resource group. If the deploy job fails with `AADSTS700213`, the subject differs: copy the "subject claim" from the job log into the federated credential.
 
 ### 5. Day-to-day commands
 
