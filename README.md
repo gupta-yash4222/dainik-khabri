@@ -134,15 +134,15 @@ Keys are never in the image or in git. They are stored as Container Apps secrets
 
 ### 1. Push to GitHub and build the image
 
-1. Create an empty repository on your GitHub account, for example `dainik-khabari`. It can be private.
+1. Create an empty repository on your GitHub account (here `dainik-khabri`). It can be private.
 2. Push this folder:
 
    ```bash
-   git remote add origin https://github.com/<github-user>/dainik-khabari.git
+   git remote add origin https://github.com/gupta-yash4222/dainik-khabri.git
    git push -u origin main
    ```
 
-3. Under the repository's **Actions** tab, wait for the **Container** workflow to finish. The image is then at `ghcr.io/<github-user>/dainik-khabari` (see your profile, **Packages**).
+3. Under the repository's **Actions** tab, wait for the **Container** workflow to finish. The image is then at `ghcr.io/gupta-yash4222/dainik-khabri` (named after the repository) (see your profile, **Packages**).
 
 ### 2. Let Azure pull the image
 
@@ -164,7 +164,8 @@ az provider register --namespace Microsoft.OperationalInsights --wait
 az provider register --namespace Microsoft.Storage --wait
 
 RG=dainik-khabari-rg
-GH_USER=<github-user>
+GH_USER=gupta-yash4222
+IMAGE=ghcr.io/$GH_USER/dainik-khabri
 az group create --name $RG --location centralindia
 
 # Typed without echo, so the keys stay out of the terminal history.
@@ -174,7 +175,7 @@ read -rsp "App passcode for her phone: " PASSCODE; echo
 read -rsp "GitHub read:packages token (Enter if the package is public): " GHCR_TOKEN; echo
 
 az deployment group create --resource-group $RG --template-file infra/main.bicep \
-  --parameters image=ghcr.io/$GH_USER/dainik-khabari:latest \
+  --parameters image=$IMAGE:latest \
     aiApiKey="$AI_KEY" tavilyApiKey="$TAVILY_KEY" appPasscode="$PASSCODE" \
     ghcrUsername="${GHCR_TOKEN:+$GH_USER}" ghcrToken="$GHCR_TOKEN" \
   --query properties.outputs.url.value --output tsv
@@ -189,7 +190,7 @@ Optional parameters (add as `name=value` after `--parameters`): `aiVerifyModel=g
 Without this, each push still builds a new image, but Azure keeps running the old one until step 5. To let GitHub roll the app forward on every push, give the workflow a sign-in to Azure that needs no stored password (OpenID Connect):
 
 ```bash
-REPO=$GH_USER/dainik-khabari
+REPO=$GH_USER/dainik-khabri
 APP_ID=$(az ad app create --display-name dainik-khabari-github --query appId --output tsv)
 az ad sp create --id $APP_ID
 az role assignment create --assignee $APP_ID --role Contributor \
@@ -210,7 +211,7 @@ On GitHub, go to the repository's **Settings**, **Secrets and variables**, **Act
 
 ```bash
 # Deploy a specific build by hand (tag from the Actions run or the package page)
-az containerapp update -n dainik-khabari -g $RG --image ghcr.io/$GH_USER/dainik-khabari:sha-<commit>
+az containerapp update -n dainik-khabari -g $RG --image $IMAGE:sha-<commit>
 
 # Live logs
 az containerapp logs show -n dainik-khabari -g $RG --follow
