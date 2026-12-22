@@ -2,20 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { NewspaperStory, OnlineCandidate } from "../types";
 import { findOnline, pickLatest, type FindOnlineDeps } from "./find-online";
 
-function candidate(
-  url: string,
-  publishedAt: string | null,
-  match: OnlineCandidate["match"] = "same",
-): OnlineCandidate {
-  return {
-    url,
-    title: url,
-    description: "",
-    publishedAt,
-    match,
-    reason: "",
-    discrepancies: [],
-  };
+function candidate(url: string, publishedAt: string | null, match: OnlineCandidate["match"] = "same"): OnlineCandidate {
+  return { url, title: url, description: "", publishedAt, match, reason: "", discrepancies: [] };
 }
 
 describe("pickLatest", () => {
@@ -39,23 +27,16 @@ describe("pickLatest", () => {
   });
 
   it("asks her to choose when no same-story article has a date", () => {
-    expect(
-      pickLatest([candidate("a", null), candidate("b", null)]),
-    ).toMatchObject({ pick: null, tied: ["a", "b"] });
+    expect(pickLatest([candidate("a", null), candidate("b", null)])).toMatchObject({ pick: null, tied: ["a", "b"] });
   });
 
   it("asks her to choose when a same-story article has no date", () => {
-    const result = pickLatest([
-      candidate("dated", "2026-12-22T08:00:00Z"),
-      candidate("undated", null),
-    ]);
+    const result = pickLatest([candidate("dated", "2026-12-22T08:00:00Z"), candidate("undated", null)]);
     expect(result).toMatchObject({ pick: null, tied: ["dated", "undated"] });
   });
 
   it("never picks an article that is only related", () => {
-    expect(
-      pickLatest([candidate("r", "2026-12-22T08:00:00Z", "related")]),
-    ).toMatchObject({ pick: null, tied: [] });
+    expect(pickLatest([candidate("r", "2026-12-22T08:00:00Z", "related")])).toMatchObject({ pick: null, tied: [] });
   });
 });
 
@@ -80,26 +61,12 @@ describe("findOnline", () => {
 
   function deps(overrides: Partial<FindOnlineDeps> = {}): FindOnlineDeps {
     return {
-      queries: async () => ({
-        hindi: "मेट्रो नया रूट",
-        english: "metro new route",
-      }),
-      search: async () => [
-        { url: A, title: "", snippet: "" },
-        { url: "https://example.com/x", title: "", snippet: "" },
-      ],
-      recent: async () => [
-        { url: B, title: "मेट्रो का नया रूट शुरू", keywords: "", publishedAt: null },
-      ],
-      fetchHtml: async (url) =>
-        page(url, url === A ? "2026-12-21T08:00:00Z" : "2026-12-22T08:00:00Z"),
+      queries: async () => ({ hindi: "मेट्रो नया रूट", english: "metro new route" }),
+      search: async () => [{ url: A, title: "", snippet: "" }, { url: "https://example.com/x", title: "", snippet: "" }],
+      recent: async () => [{ url: B, title: "मेट्रो का नया रूट शुरू", keywords: "", publishedAt: null }],
+      fetchHtml: async (url) => page(url, url === A ? "2026-12-21T08:00:00Z" : "2026-12-22T08:00:00Z"),
       assess: async (_story, articles) =>
-        articles.map((_, index) => ({
-          index,
-          match: "same" as const,
-          reason: "",
-          discrepancies: [],
-        })),
+        articles.map((_, index) => ({ index, match: "same" as const, reason: "", discrepancies: [] })),
       ...overrides,
     };
   }
@@ -112,30 +79,26 @@ describe("findOnline", () => {
   it("drops articles the AI judged to be a different story", async () => {
     const result = await findOnline(
       story,
-      deps({
-        assess: async () => [
-          { index: 0, match: "different", reason: "", discrepancies: [] },
-        ],
-      }),
+      deps({ assess: async () => [{ index: 0, match: "different", reason: "", discrepancies: [] }] }),
     );
     expect(result).toEqual({ status: "none", checked: 2 });
   });
 
   it("searches with both AI queries and gives each source a turn before filling up", async () => {
     const searched: string[] = [];
-    const urls = (prefix: string) =>
+    const fetched: string[] = [];
+    const hits = (prefix: string) =>
       Array.from({ length: 10 }, (_, i) => ({
         url: `https://www.livehindustan.com/ncr/${prefix}-20176640000${i}10.html`,
         title: "",
         snippet: "",
       }));
-    const fetched: string[] = [];
     await findOnline(
       story,
       deps({
         search: async (query) => {
           searched.push(query);
-          return urls(query === "metro new route" ? "en" : "hi");
+          return hits(query === "metro new route" ? "en" : "hi");
         },
         fetchHtml: async (url) => {
           fetched.push(url);
@@ -145,11 +108,7 @@ describe("findOnline", () => {
     );
     expect(searched).toEqual(["मेट्रो नया रूट", "metro new route"]);
     expect(fetched).toHaveLength(10);
-    expect(fetched.slice(0, 3)).toEqual([
-      urls("hi")[0].url,
-      urls("en")[0].url,
-      B,
-    ]);
+    expect(fetched.slice(0, 3)).toEqual([hits("hi")[0].url, hits("en")[0].url, B]);
   });
 
   it("falls back to the headline's words when the AI can't write queries", async () => {
@@ -169,13 +128,7 @@ describe("findOnline", () => {
 
   it("reports a search failure instead of 'not found'", async () => {
     await expect(
-      findOnline(
-        story,
-        deps({
-          search: async () => Promise.reject(new Error("down")),
-          recent: async () => [],
-        }),
-      ),
+      findOnline(story, deps({ search: async () => Promise.reject(new Error("down")), recent: async () => [] })),
     ).rejects.toThrow("down");
   });
 });

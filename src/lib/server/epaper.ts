@@ -1,4 +1,5 @@
 import type { NewspaperStory } from "../types";
+import { nextDayNoonIst, readEdition, writeEdition, type ManifestPage } from "./edition-store";
 import { USER_AGENT } from "./fetch-page";
 import { decodeEntities } from "./html";
 
@@ -236,8 +237,7 @@ async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Prom
 }
 
 const CONCURRENCY = 8;
-const CACHE_MS = 6 * 60 * 60 * 1000;
-// An edition with stories that failed to load (network errors) is cached only briefly.
+// An edition with stories that failed to load (network errors) is kept only briefly, in memory.
 const INCOMPLETE_CACHE_MS = 5 * 60 * 1000;
 const MAX_FAILED_SHARE = 0.1;
 const MAX_CACHED_EDITIONS = 6;
@@ -245,7 +245,10 @@ const editionCache = new Map<string, { expires: number; stories: Promise<Newspap
 
 const FAILED = Symbol("failed");
 
-async function loadStories(city: string, date: string): Promise<{ stories: NewspaperStory[]; complete: boolean }> {
+async function loadStories(
+  city: string,
+  date: string,
+): Promise<{ stories: NewspaperStory[]; pages: ManifestPage[]; complete: boolean }> {
   const edition = await fetchEdition(city, date);
   const pageIds = await mapLimited(edition.pages, CONCURRENCY, async (page) =>
     parseStoryIds(await getJson(`${DATA_BASE}/getingRectangleObject?pageid=${encodeURIComponent(page.pageId)}`)),
@@ -264,20 +267,48 @@ async function loadStories(city: string, date: string): Promise<{ stories: Newsp
   }
   const found = results.filter((story): story is NewspaperStory => story !== null && story !== FAILED);
   if (found.length === 0) throw new EpaperError("unexpected", "No readable stories were found in the edition.");
-  return { stories: found, complete: failed === 0 };
+  const pages = edition.pages.map((page, index) => ({ ...page, storyIds: pageIds[index] }));
+  return { stories: found, pages, complete: failed === 0 };
 }
 
-/** Every story in one edition (about 200 for Delhi), cached per city and date for six hours. */
+/**
+ * The edition from the server's saved copy, or loaded from the e-paper and saved until 12:00 noon
+ * India time the next day. Returns the stories and when they stop being valid.
+ */
+async function savedOrLoadedEdition(city: string, date: string): Promise<{ stories: NewspaperStory[]; expires: number }> {
+  const saved = await readEdition(city, date);
+  if (saved) return { stories: saved.stories, expires: saved.expiresAt };
+
+  const { stories, pages, complete } = await loadStories(city, date);
+  const now = Date.now();
+  if (!complete) return { stories, expires: now + INCOMPLETE_CACHE_MS };
+  const expiresAt = nextDayNoonIst(now);
+  await writeEdition({
+    version: 1,
+    city,
+    date,
+    savedAt: new Date(now).toISOString(),
+    expiresAt,
+    manifest: { pages },
+    stories,
+  });
+  return { stories, expires: expiresAt };
+}
+
+/**
+ * Every story in one edition (about 200 for Delhi). Kept in memory and saved on the server until
+ * 12:00 noon India time on the day after it was loaded, so the e-paper is read about once a day.
+ */
 export function editionStories(city: string, date: string): Promise<NewspaperStory[]> {
   const key = `${city}|${date}`;
   const cached = editionCache.get(key);
   if (cached && Date.now() < cached.expires) return cached.stories;
-  const loading = loadStories(city, date);
-  const entry = { expires: Date.now() + CACHE_MS, stories: loading.then((result) => result.stories) };
+  const loading = savedOrLoadedEdition(city, date);
+  const entry = { expires: Date.now() + INCOMPLETE_CACHE_MS, stories: loading.then((result) => result.stories) };
   editionCache.set(key, entry);
   loading.then(
     (result) => {
-      if (!result.complete) entry.expires = Date.now() + INCOMPLETE_CACHE_MS;
+      entry.expires = result.expires;
     },
     () => {
       if (editionCache.get(key) === entry) editionCache.delete(key);
@@ -287,6 +318,16 @@ export function editionStories(city: string, date: string): Promise<NewspaperSto
     editionCache.delete(editionCache.keys().next().value as string);
   }
   return entry.stories;
+}
+
+/** One story, from the saved edition when there is one, else read from the e-paper. */
+export async function editionStory(id: string, city: string, date: string): Promise<NewspaperStory | null> {
+  const cached = editionCache.get(`${city}|${date}`);
+  const stories =
+    cached && Date.now() < cached.expires
+      ? await cached.stories.catch(() => null)
+      : ((await readEdition(city, date))?.stories ?? null);
+  return stories?.find((story) => story.id === id) ?? fetchStory(id, city, date);
 }
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;

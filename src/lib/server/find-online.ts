@@ -1,16 +1,6 @@
 import { tokenize } from "../text-match";
-import type {
-  FindOnlineResult,
-  MatchLevel,
-  NewspaperStory,
-  OnlineCandidate,
-} from "../types";
-import {
-  parseArticleMetadata,
-  rankSitemapEntries,
-  toLiveHindustanArticleUrl,
-  type SitemapEntry,
-} from "./livehindustan";
+import type { FindOnlineResult, MatchLevel, NewspaperStory, OnlineCandidate } from "../types";
+import { parseArticleMetadata, rankSitemapEntries, toLiveHindustanArticleUrl, type SitemapEntry } from "./livehindustan";
 import type { SearchHit } from "./search";
 
 export interface CandidateArticle {
@@ -41,10 +31,7 @@ export interface FindOnlineDeps {
   /** livehindustan.com's latest-articles list (about the last four days). */
   recent(): Promise<SitemapEntry[]>;
   fetchHtml(url: string): Promise<{ finalUrl: string; html: string } | null>;
-  assess(
-    story: NewspaperStory,
-    articles: CandidateArticle[],
-  ): Promise<Assessment[]>;
+  assess(story: NewspaperStory, articles: CandidateArticle[]): Promise<Assessment[]>;
 }
 
 const MAX_RECENT_CANDIDATES = 4;
@@ -53,11 +40,8 @@ const UNCHECKED_REASON = "मिलान की अपने-आप जां�
 
 /** Search keywords from the printed headline (or the start of the text): distinctive words only. */
 export function storyQuery(story: NewspaperStory): string {
-  const words = tokenize(
-    `${story.headline} ${story.kicker}`.replace(/●/g, " "),
-  );
-  const source =
-    words.length >= 3 ? words : tokenize(`${story.headline} ${story.text}`);
+  const words = tokenize(`${story.headline} ${story.kicker}`.replace(/●/g, " "));
+  const source = words.length >= 3 ? words : tokenize(`${story.headline} ${story.text}`);
   return [...new Set(source)].slice(0, 12).join(" ");
 }
 
@@ -71,23 +55,11 @@ function publishedMinute(value: string | null): number | null {
  * Orders same-story articles newest first and picks the latest. When the newest ones were
  * published in the same minute, or their dates are unknown, there is no pick and she must choose.
  */
-export function pickLatest(candidates: OnlineCandidate[]): {
-  pick: string | null;
-  tied: string[];
-  ordered: OnlineCandidate[];
-} {
-  const order: Record<MatchLevel, number> = {
-    same: 0,
-    related: 1,
-    unchecked: 2,
-  };
+export function pickLatest(candidates: OnlineCandidate[]): { pick: string | null; tied: string[]; ordered: OnlineCandidate[] } {
+  const order: Record<MatchLevel, number> = { same: 0, related: 1, unchecked: 2 };
   const ordered = [...candidates].sort((a, b) => {
-    if (order[a.match] !== order[b.match])
-      return order[a.match] - order[b.match];
-    return (
-      (publishedMinute(b.publishedAt) ?? -Infinity) -
-      (publishedMinute(a.publishedAt) ?? -Infinity)
-    );
+    if (order[a.match] !== order[b.match]) return order[a.match] - order[b.match];
+    return (publishedMinute(b.publishedAt) ?? -Infinity) - (publishedMinute(a.publishedAt) ?? -Infinity);
   });
   const same = ordered.filter((candidate) => candidate.match === "same");
   if (same.length === 0) return { pick: null, tied: [], ordered };
@@ -99,28 +71,18 @@ export function pickLatest(candidates: OnlineCandidate[]): {
     const minute = publishedMinute(candidate.publishedAt);
     return minute === null || minute === latest;
   });
-  if (tied.length > 1)
-    return {
-      pick: null,
-      tied: tied.map((candidate) => candidate.url),
-      ordered,
-    };
+  if (tied.length > 1) return { pick: null, tied: tied.map((candidate) => candidate.url), ordered };
   return { pick: same[0].url, tied: [], ordered };
 }
 
-async function verifyArticle(
-  url: string,
-  fetchHtml: FindOnlineDeps["fetchHtml"],
-): Promise<CandidateArticle | null> {
+async function verifyArticle(url: string, fetchHtml: FindOnlineDeps["fetchHtml"]): Promise<CandidateArticle | null> {
   const page = await fetchHtml(url).catch(() => null);
   if (!page) return null;
   const finalUrl = toLiveHindustanArticleUrl(page.finalUrl);
   if (!finalUrl) return null;
   const meta = parseArticleMetadata(page.html);
   if (!meta.isArticle || !meta.title) return null;
-  const canonical = meta.canonicalUrl
-    ? toLiveHindustanArticleUrl(meta.canonicalUrl)
-    : null;
+  const canonical = meta.canonicalUrl ? toLiveHindustanArticleUrl(meta.canonicalUrl) : null;
   return {
     url: canonical ?? finalUrl,
     title: meta.title,
@@ -139,30 +101,18 @@ async function verifyArticle(
  * worked; otherwise the error is thrown so the app can say "search unavailable" instead of a
  * misleading "not found".
  */
-export async function findOnline(
-  story: NewspaperStory,
-  deps: FindOnlineDeps,
-): Promise<FindOnlineResult> {
+export async function findOnline(story: NewspaperStory, deps: FindOnlineDeps): Promise<FindOnlineResult> {
   const recentPromise = deps.recent();
   recentPromise.catch(() => undefined);
   const fallback = storyQuery(story);
   const generated = await deps.queries(story).catch(() => null);
-  const queries = [
-    ...new Set(
-      [
-        generated?.hindi.trim() || fallback,
-        generated?.english.trim() ?? "",
-      ].filter(Boolean),
-    ),
-  ];
+  const queries = [...new Set([generated?.hindi.trim() || fallback, generated?.english.trim() ?? ""].filter(Boolean))];
 
   const [recentResult, ...searchResults] = await Promise.allSettled([
     recentPromise,
     ...queries.map((query) => deps.search(query)),
   ]);
-  const failed = [recentResult, ...searchResults].find(
-    (result) => result.status === "rejected",
-  );
+  const failed = [recentResult, ...searchResults].find((result) => result.status === "rejected");
   const failure = failed ? failed.reason : null;
 
   const recentUrls =
@@ -174,9 +124,7 @@ export async function findOnline(
         ).map((entry) => entry.url)
       : [];
   const lists = [
-    ...searchResults.map((result) =>
-      result.status === "fulfilled" ? result.value.map((hit) => hit.url) : [],
-    ),
+    ...searchResults.map((result) => (result.status === "fulfilled" ? result.value.map((hit) => hit.url) : [])),
     recentUrls,
   ];
 
@@ -186,18 +134,14 @@ export async function findOnline(
   for (let rank = 0; rank < longest && urls.length < MAX_CANDIDATES; rank++) {
     for (const list of lists) {
       const url = list[rank] ? toLiveHindustanArticleUrl(list[rank]) : null;
-      if (url && !urls.includes(url) && urls.length < MAX_CANDIDATES)
-        urls.push(url);
+      if (url && !urls.includes(url) && urls.length < MAX_CANDIDATES) urls.push(url);
     }
   }
 
-  const verified = (
-    await Promise.all(urls.map((url) => verifyArticle(url, deps.fetchHtml)))
-  ).filter((article): article is CandidateArticle => article !== null);
-  const articles = verified.filter(
-    (article, index) =>
-      verified.findIndex((other) => other.url === article.url) === index,
+  const verified = (await Promise.all(urls.map((url) => verifyArticle(url, deps.fetchHtml)))).filter(
+    (article): article is CandidateArticle => article !== null,
   );
+  const articles = verified.filter((article, index) => verified.findIndex((other) => other.url === article.url) === index);
   if (articles.length === 0) {
     if (failure) throw failure;
     return { status: "none", checked: urls.length };
@@ -214,12 +158,8 @@ export async function findOnline(
   const candidates: OnlineCandidate[] = [];
   articles.forEach((article, index) => {
     const assessment = assessments?.find((a) => a.index === index);
-    if (assessments && (!assessment || assessment.match === "different"))
-      return;
-    const match: MatchLevel =
-      assessment && assessment.match !== "different"
-        ? assessment.match
-        : "unchecked";
+    if (assessments && (!assessment || assessment.match === "different")) return;
+    const match: MatchLevel = assessment && assessment.match !== "different" ? assessment.match : "unchecked";
     candidates.push({
       url: article.url,
       title: article.title,

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { editionName } from "@/lib/editions";
 import { chatJson } from "@/lib/server/ai";
-import { epaperImageDataUrl, EpaperError, fetchStory } from "@/lib/server/epaper";
+import { editionStory, epaperImageDataUrl, EpaperError } from "@/lib/server/epaper";
 import { fetchHtml } from "@/lib/server/fetch-page";
 import { aiErrorResponse, apiError, checkPasscode, readBody } from "@/lib/server/http";
 import { parseArticleMetadata, toLiveHindustanArticleUrl } from "@/lib/server/livehindustan";
@@ -49,10 +49,10 @@ async function loadOnlineArticle(raw: string): Promise<string | null> {
   ].join("\n");
 }
 
-/** The printed story as the server sees it: e-paper stories are re-read from the e-paper. */
+/** The printed story as the server sees it: e-paper stories come from the server's saved edition or the e-paper. */
 async function loadPrinted(story: NewspaperStory): Promise<{ story: NewspaperStory; image: string } | null> {
   if (story.origin === "photo") return { story, image: story.imageUrl };
-  const fresh = await fetchStory(story.id, story.city, story.date).catch(() => null);
+  const fresh = await editionStory(story.id, story.city, story.date).catch(() => null);
   if (!fresh) return null;
   const image = await epaperImageDataUrl(fresh.imageUrl).catch((error: unknown) => {
     if (error instanceof EpaperError) return null;

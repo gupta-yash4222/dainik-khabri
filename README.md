@@ -17,7 +17,7 @@ Work in progress is saved in the browser (localStorage), so a refresh does not l
 
 - **Next.js 16 (App Router) + React 19 + TypeScript + Tailwind 4**: one project for the UI and the server API, which keeps API keys off the phone.
 - **Any OpenAI-compatible AI provider** via the `openai` SDK (`chat.completions`): Gemini, GitHub Models, Groq, OpenRouter, OpenAI, etc. Switch providers with env vars only.
-- **Hindustan e-paper** (`epaper.livehindustan.com`), read as described in `../epaper/EPAPER_IMAGE_URLS.md`: the edition page's `__NEXT_DATA__` gives the page list, and each page's story regions and story details come from the e-paper's JSON. The server validates the edition and date (the site silently serves its latest issue for unavailable dates), the page count and every ID and image URL, and never guesses URLs. An edition (~200 stories) loads in about a second and is cached for 6 hours. E-paper images are shown through `/api/epaper-image`, which fetches only e-paper article images.
+- **Hindustan e-paper** (`epaper.livehindustan.com`), read as described in `../epaper/EPAPER_IMAGE_URLS.md`: the edition page's `__NEXT_DATA__` gives the page list, and each page's story regions and story details come from the e-paper's JSON. The server validates the edition and date (the site silently serves its latest issue for unavailable dates), the page count and every ID and image URL, and never guesses URLs. An edition (~200 stories, about 230 e-paper requests) is loaded once and saved on the server, with its manifest (pages and story IDs per page), until 12:00 noon India time on the day after it was loaded. Later photos and fact-checks for that edition use the saved copy and make no e-paper requests. See [Saved e-paper editions](#saved-e-paper-editions). E-paper images are shown through `/api/epaper-image`, which fetches only e-paper article images.
 - **livehindustan.com sources, searched in parallel**:
   - **Tavily or Brave Search API**, restricted to `livehindustan.com`, with two AI-written queries: the story's key facts in Hindi (names, places, numbers) and an English headline-style query (livehindustan.com URLs are English translations of the Hindi headline). Tavily uses `advanced` depth, 2 credits per query;
   - the site's **news sitemap** (latest articles only, cached 10 minutes), matched locally against the printed headline.
@@ -43,7 +43,7 @@ src/components/*           the four steps, clipping editor, settings
 ## How fact-checking works
 
 - The **writer and the checker are separate AI calls**. The checker runs at temperature 0, sees only the post and the references, and is told to use no outside knowledge. Set `AI_VERIFY_MODEL` to use a stronger model for checking.
-- The references are re-fetched by the server, never taken from the browser: the e-paper story text and its cropped image (re-read by e-paper ID), plus the full `articleBody` of the chosen livehindustan.com article. For her own photo clipping, the clipping image and the text read from it are used.
+- The references are re-fetched by the server, never taken from the browser: the e-paper story text (from the server's saved edition, or re-read by e-paper ID) and its cropped image, plus the full `articleBody` of the chosen livehindustan.com article. For her own photo clipping, the clipping image and the text read from it are used.
 - The checker splits the post into claims and marks each as supported, contradicted, missing or her opinion. Dropping an attribution ("मेयर ने कहा") counts as contradicted.
 - **The app decides the verdict in code, not the AI.** The post passes only if it has factual claims and every one is supported. A non-AI check also confirms that every number in the post appears in the reference (digits, Devanagari digits or common Hindi number words).
 - Proofreading is kept only if it looks like proofreading: if the "corrected" text is much shorter or longer, her own text is kept.
@@ -110,3 +110,10 @@ GitHub **Pages** is not suitable because it serves static files only. It cannot 
 - **Render** free web service: works, but sleeps when idle, so the first request is slow.
 
 Always set `APP_PASSCODE` on a public URL.
+
+### Saved e-paper editions
+
+Loaded editions are saved as JSON files on the server, one per edition and date (about 0.5 MB each), never on her phone. Each file expires at 12:00 noon India time on the day after it was loaded and is deleted on the next save. Editions where some stories failed to load are not saved; they are kept in memory for 5 minutes.
+
+- **Locally, Render or Azure App Service**: saved in `.cache/epaper/` in the project folder (git ignores it), or in `EPAPER_CACHE_DIR`.
+- **Vercel**: only `/tmp` is writable, so files are saved there. `/tmp` is per server instance and is cleared when the instance is recycled, so on Vercel the edition is sometimes loaded again. For a copy that always survives, use a host with a persistent disk.

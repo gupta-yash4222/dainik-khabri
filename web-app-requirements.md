@@ -30,6 +30,7 @@ This is a build brief for Claude Opus 5.5. It does not require a particular mode
   - Check the page count and duplicate pages.
   - Use only story IDs and image URLs from the e-paper's own data. Never guess or construct URLs.
   - Report access checks or errors as "e-paper unavailable", not as "not found".
+  - Save each fully loaded edition (its stories and manifest) on the server, not on her device, until 12:00 noon India time on the day after it was loaded, so the e-paper is read about once a day per edition.
 - Read the headline and text from her photo, then match them against every story in the edition. Show the best matches with the e-paper's cropped article image, headline, page and a strong/possible label. She confirms one.
 - If the story isn't found, offer: a different date or edition, a retake, or **use her own photo as the clipping** (crop, straighten, adjust; captioned "Hindustan (print), <edition>, <date>, page <n>").
 

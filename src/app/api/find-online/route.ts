@@ -8,10 +8,7 @@ import { fetchRecentArticles } from "@/lib/server/livehindustan";
 import { ASSESS_SYSTEM, SEARCH_QUERY_SYSTEM } from "@/lib/server/prompts";
 import { storySchema } from "@/lib/server/schemas";
 import type { NewspaperStory } from "@/lib/types";
-import {
-  searchLiveHindustan,
-  SearchUnavailableError,
-} from "@/lib/server/search";
+import { searchLiveHindustan, SearchUnavailableError } from "@/lib/server/search";
 
 export const maxDuration = 60;
 
@@ -28,10 +25,7 @@ const assessSchema = z.object({
   ),
 });
 
-const queriesSchema = z.object({
-  hindi: z.string().default(""),
-  english: z.string().default(""),
-});
+const queriesSchema = z.object({ hindi: z.string().default(""), english: z.string().default("") });
 
 const ASSESS_BODY_CHARS = 1200;
 const STORY_CHARS = 3000;
@@ -74,19 +68,14 @@ export async function POST(request: Request) {
           .map(
             (a, i) =>
               `[${i}] Headline: ${a.title}\nPublished: ${a.publishedAt ?? "unknown"}\nDescription: ${a.description}` +
-              (a.body
-                ? `\nArticle start: ${a.body.slice(0, ASSESS_BODY_CHARS)}`
-                : ""),
+              (a.body ? `\nArticle start: ${a.body.slice(0, ASSESS_BODY_CHARS)}` : ""),
           )
           .join("\n\n");
         const reply = await chatJson(
           assessSchema,
           [
             { role: "system", content: ASSESS_SYSTEM },
-            {
-              role: "user",
-              content: `<printed_article>\n${printed}\n</printed_article>\n\nOnline articles:\n${list}`,
-            },
+            { role: "user", content: `<printed_article>\n${printed}\n</printed_article>\n\nOnline articles:\n${list}` },
           ],
           { temperature: 0 },
         );
@@ -97,17 +86,9 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof SearchUnavailableError) {
       console.error("Online search unavailable:", error.message);
-      return apiError(
-        "search_unavailable",
-        "Online search is unavailable right now.",
-        503,
-      );
+      return apiError("search_unavailable", "Online search is unavailable right now.", 503);
     }
     console.error(error);
-    return apiError(
-      "search_unavailable",
-      "Online search failed unexpectedly.",
-      503,
-    );
+    return apiError("search_unavailable", "Online search failed unexpectedly.", 503);
   }
 }
